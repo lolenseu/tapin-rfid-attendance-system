@@ -38,7 +38,7 @@ body {
     margin: 0;
     /* Served from the API host — this page is deployed standalone on Vercel
        and doesn't carry the assets/ folder with it. */
-    background: url('../assets/background_1.jpg') center/cover no-repeat;
+    background: url('../assets/background_2.jpeg') center/cover no-repeat;
     background-color: #F5E6EA;
     position: relative;
 }

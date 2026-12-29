@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2C0A12" />
+  <title>TapIn - Dashboard</title>
+  <link rel="icon" type="image/png" href="../assets/tapin_icon.png">
+  <link rel="stylesheet" href="../css/mobile-employee-dashboard.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+</head>
+<body>
+
+<!-- ============ TOP APP BAR ============ -->
+<header class="app-topbar">
+  <div class="app-topbar-left">
+    <div class="app-avatar" id="empTopAvatar">EM</div>
+    <div class="app-topbar-info">
+      <div class="app-greeting">Hi,</div>
+      <div class="app-name" id="dashboardUserName">Loading…</div>
+    </div>
+  </div>
+  <div class="app-topbar-right">
+    <button class="app-icon-btn" title="Settings" id="topSettingsBtn">
+      <i class="fa-solid fa-gear"></i>
+    </button>
+    <button class="app-icon-btn" title="Logout" id="topLogoutBtn">
+      <i class="fa-solid fa-arrow-right-from-bracket"></i>
+    </button>
+  </div>
+</header>
+
+<!-- ============ SCROLLABLE CONTENT ============ -->
+<main class="app-content">
+
+  <!-- ======== DASHBOARD (HOME) ======== -->
+  <section class="page active" id="page-dashboard">
+
+    <div class="clock-card">
+      <div class="clock-date" id="dashboardDate">Loading date…</div>
+      <div class="clock-time" id="dashboardTime">Loading time…</div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="mini-stat stat-green">
+        <div class="mini-icon"><i class="fa-solid fa-user-check"></i></div>
+        <div class="mini-info">
+          <div class="mini-label">Present</div>
+          <div class="mini-value" id="statTotalPresent">0</div>
+        </div>
+      </div>
+      <div class="mini-stat stat-red">
+        <div class="mini-icon"><i class="fa-solid fa-user-xmark"></i></div>
+        <div class="mini-info">
+          <div class="mini-label">Absent</div>
+          <div class="mini-value" id="statTotalAbsent">0</div>
+        </div>
+      </div>
+      <div class="mini-stat stat-cyan">
+        <div class="mini-icon"><i class="fa-solid fa-clock"></i></div>
+        <div class="mini-info">
+          <div class="mini-label">Hours</div>
+          <div class="mini-value" id="statTotalHours">0.00</div>
+        </div>
+      </div>
+      <div class="mini-stat stat-purple">
+        <div class="mini-icon"><i class="fa-solid fa-briefcase"></i></div>
+        <div class="mini-info">
+          <div class="mini-label">Work Status</div>
+          <div class="mini-value" id="statLeaveCount">0</div>
+        </div>
+      </div>
+    </div>
+
+    
+    <div class="section-card">
+      <div class="section-title"><i class="fa-solid fa-user"></i> Account</div>
+      <div class="info-list">
+        <div class="info-row"><i class="fa-solid fa-id-badge"></i><span class="info-label">Employee ID</span><span class="info-val" id="employeeId">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-user"></i><span class="info-label">Full Name</span><span class="info-val" id="employeeFullname">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-building"></i><span class="info-label">Department</span><span class="info-val" id="employeeDepartment">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-wifi"></i><span class="info-label">RFID</span><span class="info-val" id="employeeRfid">--</span></div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title"><i class="fa-solid fa-signal"></i> Latest Activity</div>
+      <div class="info-list">
+        <div class="info-row"><i class="fa-solid fa-clock"></i><span class="info-label">Last Scan</span><span class="info-val" id="employeeLatestScan">--</span></div>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- ======== DTR ======== -->
+  <section class="page" id="page-dtr">
+    <div class="page-header">
+      <h1>DTR</h1>
+      <p>Daily Time Record — CSC Form 48</p>
+    </div>
+
+    <div class="section-card">
+      <div class="form-row">
+        <label>Month</label>
+        <select class="form-control" id="mobileDtrMonthSelect" onchange="loadMyDTR()">
+          <option value="">-- Select month --</option>
+        </select>
+      </div>
+            <p id="myDtrMessage" class="msg" style="display:none;"></p>
+    </div>
+
+    <div class="section-card">
+      <div class="dtr-table-wrap">
+        <table class="mobile-dtr-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>AM In</th>
+              <th>AM Out</th>
+              <th>PM In</th>
+              <th>PM Out</th>
+              <th>Hrs</th>
+              <th>UT</th>
+              <th>OT</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="myDtrTableBody">
+            <tr>
+              <td colspan="9" class="empty-cell">Select a month to view your DTR</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="dtr-totals-row">
+        <div class="tot"><span>Total Hours</span><b id="myDtrTotalHours">0.00</b></div>
+        <div class="tot"><span>Overtime</span><b id="myDtrTotalOt">0.00</b></div>
+        <div class="tot"><span>Undertime</span><b id="myDtrTotalUt">0.00</b></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======== ATTENDANCE ======== -->
+  <section class="page" id="page-attendance">
+    <div class="page-header">
+      <h1>Attendance</h1>
+      <p>Your latest RFID scans</p>
+    </div>
+
+    <div class="section-card" style="padding:0;">
+      <div class="list-item-empty" id="myAttendanceEmpty" style="display:none;">
+        <i class="fa-solid fa-inbox"></i>
+        <p>No attendance records yet</p>
+      </div>
+      <div class="attendance-list" id="myAttendanceList"></div>
+    </div>
+  </section>
+
+  <!-- ======== WORK STATUS ======== -->
+  <section class="page" id="page-work-status">
+    <div class="page-header">
+      <h1>Work Status</h1>
+      <p>Request, track, and approve work status applications</p>
+    </div>
+
+    <!-- Work Status Request Button (for all employees) -->
+    <button class="btn btn-primary w-full" onclick="openWorkStatusModal()" style="margin-bottom:12px;">
+      <i class="fa-solid fa-plus"></i> Request Work Status
+    </button>
+
+    <!-- Tabs for Work Status Requests vs Approval -->
+    <div class="tab-container" id="workStatusTabs">
+      <button class="tab-btn active" onclick="showWorkStatusTab('requests')" id="workStatusRequestsTab">
+        My Work Status Requests
+      </button>
+      <button class="tab-btn" onclick="showWorkStatusTab('approval')" id="workStatusApprovalTab">
+        Work Status Approval
+      </button>
+    </div>
+
+    <!-- Work Status Requests Content -->
+    <div class="tab-content active" id="workStatusRequestsContent">
+      <div class="section-card" style="padding:0;">
+        <div class="list-item-empty" id="workStatusEmpty" style="display:none;">
+          <i class="fa-solid fa-inbox"></i>
+          <p>No work status requests yet</p>
+        </div>
+        <div class="work-status-list" id="workStatusList"></div>
+      </div>
+    </div>
+
+    <!-- Work Status Approval Content (HR/Admin only) -->
+    <div class="tab-content" id="workStatusApprovalContent">
+      <div class="section-card" style="padding:0;">
+        <div class="list-item-empty" id="workStatusApprovalEmpty" style="display:none;">
+          <i class="fa-solid fa-check-circle"></i>
+          <p>No work status requests pending approval</p>
+        </div>
+        <div class="work-status-approval-list" id="workStatusApprovalList"></div>
+      </div>
+    </div>
+  </section>
+
+
+
+	  <!-- ======== PROFILE ======== -->
+  <section class="page" id="page-profile">
+    <div class="page-header">
+      <h1>Profile</h1>
+      <p>View and edit your account</p>
+    </div>
+
+    <div class="profile-hero">
+      <div class="profile-hero-avatar" id="mobileProfileAvatar" style="position: relative;">
+  EM
+  <button class="camera-btn" onclick="openEditProfileModal()" style="position: absolute; bottom: 0; right: 0; background: rgba(0,0,0,0.5); color: white; border: none; border-radius: 50%; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; font-size: 12px; margin: 4px;">
+    <i class="fa-solid fa-camera"></i>
+  </button>
+</div>
+      <div class="profile-hero-name" id="mobileProfileName">Loading…</div>
+      <div class="profile-hero-role" id="mobileProfileRole">Employee</div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title"><i class="fa-solid fa-id-card"></i> Account Information</div>
+      <div class="info-list">
+        <div class="info-row"><i class="fa-solid fa-wifi"></i><span class="info-label">RFID</span><span class="info-val" id="profileRfid">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-id-badge"></i><span class="info-label">Employee ID</span><span class="info-val" id="profileEmpId">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-envelope"></i><span class="info-label">Email</span><span class="info-val" id="profileEmail">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-phone"></i><span class="info-label">Phone</span><span class="info-val" id="profilePhone">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-cake"></i><span class="info-label">Birth Date</span><span class="info-val" id="profileBdate">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-venus-mars"></i><span class="info-label">Gender</span><span class="info-val" id="profileGender">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-home"></i><span class="info-label">Address</span><span class="info-val" id="profileAddress">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-building"></i><span class="info-label">Department</span><span class="info-val" id="profileDept">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-briefcase"></i><span class="info-label">Position</span><span class="info-val" id="profilePosition">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-clipboard-list"></i><span class="info-label">Employment Type</span><span class="info-val" id="profileEmployType">--</span></div>
+        <div class="info-row"><i class="fa-solid fa-users-gear"></i><span class="info-label">Functional Role</span><span class="info-val" id="profileFuncRole">--</span></div>
+      </div>
+      <button class="btn btn-primary w-full" style="margin-top:10px;" onclick="openEditProfileModal()">
+        <i class="fa-solid fa-pen-to-square"></i> Edit Profile
+      </button>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title"><i class="fa-solid fa-key"></i> Change Password</div>
+
+      <div class="form-row">
+        <label>Current Password</label>
+        <div class="password-wrap">
+          <input type="password" class="form-control" id="currentPassword" placeholder="Enter current password" />
+          <button type="button" class="password-toggle" onclick="togglePasswordVisibility('currentPassword', this)">
+            <i class="fa-solid fa-eye"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label>New Password</label>
+        <div class="password-wrap">
+          <input type="password" class="form-control" id="newPassword" placeholder="Enter new password (min. 8 characters)" minlength="8" />
+          <button type="button" class="password-toggle" onclick="togglePasswordVisibility('newPassword', this)">
+            <i class="fa-solid fa-eye"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label>Confirm Password</label>
+        <div class="password-wrap">
+          <input type="password" class="form-control" id="confirmPassword" placeholder="Confirm new password" minlength="8" />
+          <button type="button" class="password-toggle" onclick="togglePasswordVisibility('confirmPassword', this)">
+            <i class="fa-solid fa-eye"></i>
+          </button>
+        </div>
+      </div>
+
+      <button class="btn btn-primary w-full" onclick="changePassword()"><i class="fa-solid fa-save"></i> Update Password</button>
+      <p id="passwordMessage" class="msg" style="display:none;"></p>
+    </div>
+
+    <p class="version-line">Version: <span id="versionNumber">--</span></p>
+  </section>
+
+</main>
+
+<!-- ============ BOTTOM NAVIGATION ============ -->
+<nav class="bottom-nav">
+  <a href="#page-dashboard" class="bottom-nav-item active" data-nav="page-dashboard">
+    <i class="fa-solid fa-gauge-high"></i>
+    <span>Home</span>
+  </a>
+  <a href="#page-dtr" class="bottom-nav-item" data-nav="page-dtr">
+    <i class="fa-solid fa-file-lines"></i>
+    <span>DTR</span>
+  </a>
+  <a href="#page-attendance" class="bottom-nav-item" data-nav="page-attendance">
+    <i class="fa-solid fa-calendar-check"></i>
+    <span>Attendance</span>
+  </a>
+  <a href="#page-work-status" class="bottom-nav-item" data-nav="page-work-status">
+    <i class="fa-solid fa-briefcase"></i>
+    <span>Work Status</span>
+  </a>
+  <a href="#page-profile" class="bottom-nav-item" data-nav="page-profile">
+    <i class="fa-solid fa-circle-user"></i>
+    <span>Profile</span>
+  </a>
+</nav>
+
+<!-- ============ EDIT PROFILE MODAL (bottom sheet) ============ -->
+<div class="sheet-backdrop" id="editProfileModal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2>Edit Profile</h2>
+      <button class="sheet-close" onclick="closeEditProfileModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="editProfileForm" onsubmit="return submitEditProfile(event)" style="padding: 4px 18px 18px;">
+      <div class="form-row"><label>First Name</label><input class="form-control" type="text" id="editFirstname" required /></div>
+      <div class="form-row"><label>Last Name</label><input class="form-control" type="text" id="editLastname" required /></div>
+      <div class="form-row"><label>Email</label><input class="form-control" type="email" id="editEmail" required /></div>
+      <div class="form-row"><label>Contact Number</label><input class="form-control" type="text" id="editCpnumber" value="+63" pattern="^\+63[0-9]{10,11}$" /></div>
+      <div class="form-row"><label>Birth Date</label><input class="form-control" type="date" id="editBdate" /></div>
+      <div class="form-row"><label>Gender</label><select class="form-control" id="editGender">
+        <option value="">-- Select Gender --</option>
+        <option value="male">Male</option>
+        <option value="female">Female</option>
+        <option value="other">Other</option>
+      </select></div>
+      <div class="form-row"><label>Address</label><input class="form-control" type="text" id="editAddress" /></div>
+      <div class="form-row"><label>Department</label><select class="form-control" id="editDepartment">
+        <option value="">-- Select Department --</option>
+        <option value="cte">CTE • College of Teacher Education</option>
+        <option value="cas">CAS • College of Arts and Sciences</option>
+        <option value="cbhm">CBHM • College of Business Management and Hospitality Management</option>
+        <option value="lhs">LHS • Laboratory High School</option>
+      </select></div>
+      <div class="form-row"><label>Position</label><select class="form-control" id="editPosition">
+        <option value="">-- Select Position --</option>
+        <option value="campus_director">Campus director</option>
+        <option value="college_dean">College dean</option>
+        <option value="high_school_principal">High school principal</option>
+        <option value="program_chair">Program chair</option>
+        <option value="professor">Professor</option>
+        <option value="associate_professor">Associate professor</option>
+        <option value="assistant_professor">Assistant professor</option>
+        <option value="instructor">Instructor</option>
+        <option value="part_time_lecturer">Part-time lecturer</option>
+        <option value="administrative_officer">Administrative officer</option>
+        <option value="campus_registrar">Campus registrar</option>
+        <option value="administrative_aide">Administrative aide</option>
+        <option value="guidance_counselor">Guidance counselor</option>
+        <option value="librarian">Librarian</option>
+      </select></div>
+      <div class="form-row"><label>Employment Type</label><select class="form-control" id="editEmploymentType">
+        <option value="">-- Select Employment Type --</option>
+        <option value="permanent_regular">Permanent / Regular</option>
+        <option value="job_order">Job Order (JO)</option>
+        <option value="contract_service">Contract of Service (COS)</option>
+        <option value="provisional_temporary">Provisional / Temporary</option>
+        <option value="substitute_casual">Substitute / Casual</option>
+      </select></div>
+      <div class="form-row"><label>Functional Role</label><select class="form-control" id="editFunctionalRole">
+        <option value="">-- Select Functional Role --</option>
+        <option value="teaching">Teaching Personnel</option>
+        <option value="administrative">Administrative & Clerical Staff</option>
+        <option value="student_services">Student Services Personnel</option>
+        <option value="facilities_security">Facilities & Security Personnel</option>
+      </select></div>
+      <div class="form-row"><label>Username</label><input class="form-control" type="text" id="editUsername" /></div>
+      <div class="form-row"><label>Profile Image</label><input class="form-control" type="file" id="editProfileImage" accept="image/*" capture="user" /></div>
+<button type="button" class="btn btn-outline w-full" style="margin-top:10px;" onclick="document.getElementById('editProfileImage').click()">
+  <i class="fa-solid fa-camera"></i> Take Photo
+</button>
+<div class="form-text text-muted small">Tip: Center your face in the frame for best results</div>
+      <div id="editProfileMessage" class="msg" style="display:none;"></div>
+      <button type="submit" class="btn btn-primary w-full" style="margin-top:10px;"><i class="fa-solid fa-save"></i> Save Changes</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ WORK STATUS REQUEST MODAL (bottom sheet) ============ -->
+<div class="sheet-backdrop" id="workStatusModal" onclick="if(event.target===this) closeWorkStatusModal()">
+  <div class="sheet" onclick="event.stopPropagation()">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2>Request Work Status</h2>
+      <button class="sheet-close" onclick="closeWorkStatusModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="workStatusRequestForm" onsubmit="return submitWorkStatusRequest(event)" style="padding: 4px 18px 18px;">
+      <div class="form-row">
+        <label>Work Status Type</label>
+        <select class="form-control" id="workStatusType" required>
+          <option value="">-- Select Work Status Type --</option>
+          <option value="on_leave">On Leave (Work Status) — approved vacation, sick, emergency, etc.</option>
+          <option value="official_travel">Official Travel — traveling for work</option>
+          <option value="official_business">Official Business — working outside the regular workplace</option>
+          <option value="work_from_home">Work From Home (WFH) — working remotely</option>
+          <option value="field_work">Field Work — assigned to work at another location</option>
+          <option value="training">Training — attending an official training/seminar</option>
+          <option value="conference_seminar">Conference / Seminar — attending an official event</option>
+          <option value="work_assignment">Work Assignment — temporarily assigned elsewhere</option>
+          <option value="offsite_duty">Offsite Duty — performing work outside the office</option>
+          <option value="client_visit">Client Visit — visiting a client or partner</option>
+          <option value="meeting_outside_office">Meeting Outside Office — attending an external meeting</option>
+          <option value="special_assignment">Special Assignment — temporary special work assignment</option>
+          <option value="suspended_work">Suspended Work — work suspended due to an official reason</option>
+          <option value="holiday_non_working">Holiday / Non-Working Day — no regular work scheduled</option>
+          <option value="rest_day">Rest Day — scheduled day off</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>Time Period</label>
+        <select class="form-control" id="workStatusPeriod" required>
+          <option value="whole_day">Whole Day</option>
+          <option value="am">Morning (AM) Only</option>
+          <option value="pm">Afternoon (PM) Only</option>
+        </select>
+      </div>
+      <div class="form-row"><label>Start Date</label><input class="form-control" type="date" id="workStatusStart" required /></div>
+      <div class="form-row"><label>End Date</label><input class="form-control" type="date" id="workStatusEnd" required /></div>
+      <div class="form-row" id="workStatusTimeFields" style="display:none;">
+        <label>Start Time (Optional)</label><input class="form-control" type="time" id="workStatusStartTime" />
+      </div>
+      <div class="form-row" id="workStatusTimeFieldsEnd" style="display:none;">
+        <label>End Time (Optional)</label><input class="form-control" type="time" id="workStatusEndTime" />
+      </div>
+      <div class="form-row"><label>Reason</label><textarea class="form-control" id="workStatusReason" rows="3" required></textarea></div>
+      <div class="form-row"><label>Attachment</label><input class="form-control" type="file" id="workStatusAttachment" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.gif,.webp,.txt"><small class="form-text text-muted">Supported formats: PDF, DOC, DOCX, JPG, PNG, GIF, WEBP, TXT (Max 10MB)</small></div>
+      <div id="workStatusMessage" class="msg" style="display:none;"></div>
+      <button type="submit" class="btn btn-primary w-full" style="margin-top:10px;"><i class="fa-solid fa-paper-plane"></i> Submit</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ LOGOUT CONFIRM ============ -->
+<div class="logout-backdrop" id="logoutConfirmModal" style="display:none;">
+  <div class="logout-card">
+    <div class="logout-icon"><i class="fa-solid fa-right-from-bracket"></i></div>
+    <h3>Logout?</h3>
+    <p>Are you sure you want to log out of TAPIN?</p>
+    <div class="logout-actions">
+      <button class="btn btn-outline" id="logoutConfirmCancel">Cancel</button>
+      <button class="btn btn-primary" id="logoutConfirmYes">Logout</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ SETTINGS MODAL (bottom sheet) ============ -->
+<div class="sheet-backdrop" id="settingsModal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2>Settings</h2>
+      <button class="sheet-close" onclick="closeSettingsModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="settingsForm" onsubmit="return saveSettingsMobile(event)" style="padding: 4px 18px 18px;">
+      <div class="settings-section">
+        <div class="settings-title">Attendance Settings</div>
+        <div class="form-row">
+          <label>Work Start Time</label>
+          <input class="form-control" type="time" id="workStartTime" />
+        </div>
+        <div class="form-row">
+          <label>Work End Time</label>
+          <input class="form-control" type="time" id="workEndTime" />
+        </div>
+        <div class="form-row">
+          <label>Lunch Start Time</label>
+          <input class="form-control" type="time" id="lunchStartTime" />
+        </div>
+        <div class="form-row">
+          <label>Lunch End Time</label>
+          <input class="form-control" type="time" id="lunchEndTime" />
+        </div>
+        <div class="form-row">
+          <label>Grace Period (minutes)</label>
+          <input class="form-control" type="number" id="gracePeriod" min="0" max="60" />
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-title">Notification Preferences</div>
+        <div class="form-row">
+          <label>Notify on Time In</label>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="notifyTimeIn" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Notify on Time Out</label>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="notifyTimeOut" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Notify on Work Status Approval</label>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="notifyLeaveApproval" />
+          </div>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary w-full" style="margin-top:10px;"><i class="fa-solid fa-save"></i> Save Changes</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ ATTACHMENT VIEW MODAL (bottom sheet) ============ -->
+<div class="sheet-backdrop" id="attachmentModal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2>Attachment Preview</h2>
+      <button class="sheet-close" onclick="closeAttachmentModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="attachment-content" id="attachmentContent" style="padding: 18px; text-align: center;">
+      <!-- Attachment will be loaded here -->
+    </div>
+  </div>
+</div>
+
+<script src="../js/config.js"></script>
+<script src="../js/mobile-employee-dashboard.js"></script>
+</body>
+</html>

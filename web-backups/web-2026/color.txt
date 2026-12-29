@@ -1,0 +1,7 @@
+Primary Burgundy: #800020 (RGB: 128, 0, 32)
+
+Secondary/Variant Maroon: #A32638 (or #9B1B30 for a slightly deeper tone)
+
+White (for background or accents): #FEFFFF
+
+Dark / Neutral (for text): #4A0E1C (Deep Burgundy) or #2C0A12 (Dark Wine)

@@ -1,0 +1,84 @@
+{
+    "admin": [
+        {
+            "uid": "001",
+            "rfid": "299A8B8E",
+            "employeeid": "A01-0001",
+            "lastname": "SYSTEM",
+            "firstname": "ADMIN",
+            "address": "Tagudin, Ilocos Sur",
+            "bdate": "2000-01-01",
+            "cpnumber": "09673280015",
+            "email": "admin@tapin.ph",
+            "username": "admin",
+            "password_hash": "21232f297a57a5a743894a0e4a801fc3",
+            "role": "admin",
+            "position": null,
+            "department": null,
+            "image": "storage/profiles/299A8B8E.jpg",
+            "timestamp_creation": "2026-08-03 15:00:00",
+            "timestamp_modified": "2026-08-03 15:00:00"
+        }
+    ],
+    "hr": [
+        {
+            "uid": "010",
+            "rfid": "00000000",
+            "employeeid": "HR01-0001",
+            "lastname": "H",
+            "firstname": "R.",
+            "address": "Tagudin, Ilocos Sur",
+            "bdate": "2000-01-01",
+            "cpnumber": "00000000000",
+            "email": "hr@tapin.ph",
+            "username": "hr123",
+            "password_hash": "4435a4e88e984616a91c109524caf662",
+            "role": "hr",
+            "position": null,
+            "department": null,
+            "image": "storage/profiles/11223344.jpg",
+            "timestamp_creation": "2026-08-03 15:10:00",
+            "timestamp_modified": "2026-08-03 15:10:00"
+        }
+    ],
+    "employees": [
+        {
+            "uid": "020",
+            "rfid": "0A1BC906",
+            "employeeid": "E01-0001",
+            "lastname": "VILLANUEVA",
+            "firstname": "GEORGE",
+            "address": "Tagudin, Ilocos Sur",
+            "bdate": "2000-01-01",
+            "cpnumber": "00000000000",
+            "email": "George.Villanueva@tapin.ph",
+            "username": "GEO",
+            "password_hash": "5768818bdf7f559a2b7496d8b1b2913b",
+            "role": "employee",
+            "position": null,
+            "department": "CAS",
+            "image": "storage/profiles/A1B2C3D4.jpg",
+            "timestamp_creation": "2026-08-03 15:20:00",
+            "timestamp_modified": "2026-08-03 15:20:00"
+        },
+        {
+            "uid": "021",
+            "rfid": "FB822A54",
+            "employeeid": "E01-1002",
+            "lastname": "DE LOS REYES",
+            "firstname": "JIM-MAR",
+            "address": "Tagudin, Ilocos Sur",
+            "bdate": "2000-01-01",
+            "cpnumber": "00000000000",
+            "email": "Jim-Mar.DelosReyes@tapin.ph",
+            "username": "JIM",
+            "password_hash": "8a6ec0ea3a19e75020d79132e5d7560d",
+            "role": "employee",
+            "position": null,
+            "department": "CAS",
+            "image": "storage/profiles/FB822A54.jpg",
+            "timestamp_creation": "2026-08-03 15:25:00",
+            "timestamp_modified": "2026-08-03 15:25:00"
+        }
+    ]
+}

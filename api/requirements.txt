@@ -8,8 +8,9 @@ gunicorn==23.0.0
 requests==2.32.3
 PyJWT==2.8.0
 
-# PostgreSQL
-psycopg[binary]>=3.2,<4
+# MongoDB (replaces psycopg / PostgreSQL)
+pymongo>=4.8,<5
+dnspython>=2.6,<3   # required for mongodb+srv:// SRV resolution
 
 # Reporting / Imaging
 reportlab==4.0.9

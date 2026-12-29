@@ -1,0 +1,955 @@
+/* ========================================================================
+   TapIn Face Scanner — profile look, extra-large camera, compact sidebar
+   ======================================================================== */
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html, body {
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+    background: #f1f5f9;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    margin: 0;
+}
+
+/* ========================================================================
+   Background + overlay — identical to profile.css
+   ======================================================================== */
+
+.scanner-wrap {
+    min-height: 100vh;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    margin: 0;
+    /* Served from the API host — this page is deployed standalone on Vercel
+       and doesn't carry the assets/ folder with it. */
+    background: url('../assets/background_2.jpeg') center/cover no-repeat;
+    background-color: #F5E6EA;
+    position: relative;
+}
+
+.scanner-wrap::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgba(119, 119, 119, 0.6);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: 0;
+}
+
+/* Top logos — clean, no backdrop */
+.top-logos-container {
+    position: absolute;
+    top: 20px;
+    left: 40px;
+    display: flex;
+    gap: 8px;
+    z-index: 2;
+}
+
+.top-logo {
+    width: 75px;
+    height: 75px;
+    object-fit: contain;
+    padding: 2px;
+}
+
+/* ========================================================================
+   Main card — wider + taller so camera can grow
+   ======================================================================== */
+
+.container {
+    width: 100%;
+    max-width: 1440px;
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 28px;
+    box-shadow: 0 28px 90px rgba(2, 6, 23, 0.12);
+    overflow: hidden;
+    max-height: 98vh;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    z-index: 1;
+    margin: 0 20px;
+}
+
+/* Header */
+.header {
+    background: #800020;
+    padding: 14px 32px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-shrink: 0;
+}
+
+.header .logo {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.15);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.header .logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Note: .logo-placeholder removed — no "T" fallback */
+
+.header h1 {
+    color: white;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+}
+
+/* Status bar */
+.status-bar {
+    background: #f8fafc;
+    padding: 8px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+.status-bar .status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 500;
+    color: #334155;
+}
+
+.status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+    background: #94a3b8;
+}
+
+.status-dot.online {
+    background: #22c55e;
+    animation: pulse-dot 2s infinite;
+}
+
+.status-dot.offline { background: #94a3b8; }
+
+.status-dot.unknown {
+    background: #f59e0b;
+    animation: pulse-dot 1.5s infinite;
+}
+
+@keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+}
+
+.status-bar .time {
+    font-size: 14px;
+    color: #64748b;
+    font-weight: 600;
+}
+
+/* ========================================================================
+   Two-column body — camera gets ~78% of the width
+   ======================================================================== */
+
+.card-body {
+    display: grid;
+    grid-template-columns: 3.5fr 1fr;
+    gap: 0;
+    flex: 1;
+    overflow: hidden;
+    min-height: 0;
+}
+
+/* LEFT column — camera */
+.camera-section {
+    padding: 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-right: 1px solid #e2e8f0;
+    overflow: hidden;
+    min-height: 0;
+}
+
+.toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+.toolbar-text h2 {
+    font-size: 20px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 2px;
+}
+
+.toolbar-text small {
+    font-size: 13px;
+    color: #64748b;
+}
+
+.toolbar-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+button {
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 9px 18px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+button.primary {
+    background: #800020;
+    color: white;
+}
+
+button.primary:hover:not(:disabled) {
+    background: #5C0017;
+    transform: translateY(-1px);
+}
+
+button.danger {
+    background: #fee2e2;
+    color: #dc2626;
+}
+
+button.danger:hover:not(:disabled) {
+    background: #fecaca;
+}
+
+button.secondary {
+    background: #f1f5f9;
+    color: #334155;
+    font-size: 13px;
+    padding: 8px 14px;
+}
+
+button.secondary:hover:not(:disabled) {
+    background: #e2e8f0;
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Camera box — fills ALL remaining vertical space, taller aspect */
+.camera-box {
+    position: relative;
+    width: 100%;
+    flex: 1;
+    min-height: 550px;
+    background: #0f172a;
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.camera-box video {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+.camera-box canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+#cameraHint {
+    color: #94a3b8;
+    font-size: 16px;
+    font-weight: 500;
+    z-index: 1;
+}
+
+/* ========================================================================
+   RIGHT column — info panel (compact, bigger fonts)
+   ======================================================================== */
+
+.info-panel {
+    background: #fafbfc;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    min-height: 0;
+}
+
+.panel-section {
+    padding: 16px 20px;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+.panel-section:last-child {
+    border-bottom: none;
+}
+
+.section-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #800020;
+    margin: 0 0 10px;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+}
+
+/* Recognition log — shows ~3 entries, the rest scrolls */
+.log-entries {
+    max-height: 200px;              /* 3 entries × ~64px + gaps */
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-right: 4px;             /* room for the scrollbar */
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+}
+
+.log-entries::-webkit-scrollbar { width: 6px; }
+.log-entries::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 3px;
+}
+.log-entries::-webkit-scrollbar-track { background: transparent; }
+
+.log-entry {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    gap: 6px;
+    align-items: center;
+    font-size: 13px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: #f8fafc;
+}
+
+.log-entry.log-success { background: #f0fdf4; }
+.log-entry.log-warning { background: #fffbeb; }
+.log-entry.log-error   { background: #fef2f2; }
+
+.log-time {
+    color: #94a3b8;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.log-name {
+    font-weight: 600;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.log-confidence {
+    font-weight: 700;
+    color: #800020;
+    font-variant-numeric: tabular-nums;
+}
+
+.log-message { display: none; }
+
+.log-empty,
+.help {
+    font-size: 14px;
+    color: #94a3b8;
+    font-style: italic;
+}
+
+/* Attendance list */
+.attendance-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 280px;              /* ← was 130px — double the height */
+    overflow-y: auto;
+}
+
+.attendance-item {
+    background: #f8fafc;
+    border-radius: 8px;
+    padding: 8px 12px;
+    border-left: 3px solid #22c55e;
+}
+
+.attendance-name {
+    font-size: 14px;
+    color: #0f172a;
+    margin-bottom: 3px;
+    font-weight: 600;
+}
+
+.attendance-details {
+    display: flex;
+    gap: 10px;
+    font-size: 12px;
+    color: #64748b;
+    flex-wrap: wrap;
+}
+
+.attendance-status {
+    color: #16a34a;
+    font-weight: 600;
+}
+
+.attendance-status.on-leave { color: #2563eb; }
+
+/* Stats grid — 2×2 with bigger text */
+.stats-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.stat-item {
+    background: #f8fafc;
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    border: 1px solid #e2e8f0;
+}
+
+.stat-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.stat-value {
+    font-size: 22px;
+    font-weight: 700;
+    color: #800020;
+    line-height: 1;
+}
+
+/* Settings — bigger labels and values */
+.setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 0;
+    font-size: 14px;
+    border-bottom: 1px solid #f1f5f9;
+}
+
+.setting-row:last-of-type { border-bottom: none; }
+
+.setting-label {
+    color: #64748b;
+    font-weight: 500;
+}
+
+.setting-value {
+    color: #0f172a;
+    font-weight: 700;
+}
+
+/* ========================================================================
+   Footer
+   ======================================================================== */
+
+.footer {
+    background: #f8fafc;
+    padding: 8px 32px;
+    text-align: center;
+    font-size: 12px;
+    color: #94a3b8;
+    border-top: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+/* ========================================================================
+   Responsive
+   ======================================================================== */
+
+@media (max-width: 1100px) {
+    .card-body { grid-template-columns: 3fr 1fr; }
+    .container { max-width: 1200px; }
+}
+
+@media (max-width: 900px) {
+    .container { max-height: none; max-width: 100%; margin: 16px; }
+    .scanner-wrap { padding: 0; align-items: flex-start; }
+    .card-body { grid-template-columns: 1fr; }
+    .camera-section {
+        border-right: none;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 16px;
+    }
+    .camera-box {
+        aspect-ratio: 16 / 9;
+        flex: none;
+        min-height: 0;
+    }
+    .info-panel { max-height: none; }
+}
+
+@media (max-width: 640px) {
+    body { padding: 0; margin: 0; }
+    .scanner-wrap { padding: 0; align-items: flex-start; }
+    .top-logos-container { top: 12px; left: 16px; }
+    .top-logo { width: 50px; height: 50px; }
+    .container {
+        border-radius: 18px;
+        max-width: 100%;
+        max-height: 98vh;
+        margin: 16px;
+    }
+    .header { padding: 10px 18px; }
+    .header h1 { font-size: 18px; }
+    .header .logo { width: 36px; height: 36px; }
+    .status-bar { padding: 6px 18px; flex-direction: column; gap: 4px; align-items: flex-start; }
+    .camera-section,
+    .panel-section {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+    .toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+    .toolbar-actions { justify-content: flex-end; }
+    .camera-box { aspect-ratio: 4 / 3; }
+    .footer { padding: 6px 18px; font-size: 11px; }
+}
+
+/* ========================================================================
+   Profile Modal Styles — with TapIn logo header
+   ======================================================================== */
+
+.profile-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 1000;
+}
+
+.profile-modal-content {
+    background: white;
+    border-radius: 20px;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.12);
+    width: 90%;
+    max-width: 500px;
+    max-height: 85vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    animation: profileModalPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes profileModalPop {
+    from { opacity: 0; transform: translateY(12px) scale(0.97); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Modal header — TapIn logo + title on the left, close button on the right.
+   Uses the same burgundy (#800020) as the main page header. */
+.profile-modal-header {
+    background: #800020;
+    color: white;
+    padding: 16px 22px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+/* Logo tile inside the modal header — mirrors .header .logo on the main page. */
+.profile-modal-logo {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.15);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.profile-modal-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.profile-modal-logo .logo-placeholder {
+    font-weight: 800;
+    font-size: 20px;
+    color: #fff;
+}
+
+/* Title block — main title stacked above a small subtitle. */
+.profile-modal-title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.profile-modal-title h3 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+    line-height: 1.15;
+}
+
+.profile-modal-title small {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    opacity: 0.85;
+}
+
+.profile-modal-close {
+    background: rgba(255, 255, 255, 0.15);
+    border: none;
+    color: white;
+    font-size: 24px;
+    cursor: pointer;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    flex-shrink: 0;
+    transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.profile-modal-close:hover {
+    background: rgba(255, 255, 255, 0.28);
+    transform: scale(1.05);
+}
+
+.profile-modal-body {
+    flex: 1;
+    padding: 32px;
+    overflow-y: auto;
+}
+
+/* Profile modal content styles - match profile page design (larger) */
+.profile-modal-body .profile-section {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+}
+
+.profile-modal-body .profile-avatar {
+    width: 260px;
+    height: 260px;
+    border-radius: 20px;
+    background: #F5E6EA;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 100px;
+    color: #800020;
+    font-weight: 700;
+    overflow: hidden;
+    border: 3px solid #F5E6EA;
+    margin-bottom: 8px;
+    flex-shrink: 0;
+    transition: all 0.3s ease;
+}
+
+.profile-modal-body .profile-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: all 0.3s ease;
+}
+
+.profile-modal-body .profile-avatar .initials-text {
+    font-size: 100px;
+    font-weight: 700;
+}
+
+.profile-modal-body .profile-info .fullname {
+    font-size: 26px;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.1;
+    margin-bottom: 4px;
+}
+
+.profile-modal-body .profile-info .role-badge {
+    display: inline-block;
+    background: #F5E6EA;
+    color: #5C0017;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 16px;
+    border-radius: 20px;
+    margin-top: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.profile-modal-body .profile-info .status-badge {
+    display: inline-block;
+    background: #F5E6EA;
+    color: #5C0017;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 16px;
+    border-radius: 20px;
+    margin-top: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    margin-left: 12px;
+}
+
+.profile-modal-body .profile-info .id-row {
+    font-size: 15px;
+    color: #64748b;
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.profile-modal-body .profile-info .id-row .label {
+    color: #94a3b8;
+    font-weight: 500;
+}
+
+.profile-modal-body .profile-info .id-row .value {
+    color: #0f172a;
+    font-weight: 600;
+    min-width: 120px;
+    text-align: center;
+}
+
+.profile-modal-body .time-section {
+    display: flex;
+    justify-content: center;
+    gap: 40px;
+    margin-top: 12px;
+    padding: 12px 0;
+    background: #f8fafc;
+    border-radius: 12px;
+}
+
+.profile-modal-body .time-item {
+    text-align: center;
+}
+
+.profile-modal-body .time-item .label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #94a3b8;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.profile-modal-body .time-item .value {
+    font-size: 22px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-top: 2px;
+    min-width: 100px;
+    text-align: center;
+}
+
+/* ========================================================================
+   RFID tap prompt — shown in the scan modal after a successful face scan.
+   Green icon + subtle green border, with breathing room above.
+   ======================================================================== */
+
+.profile-modal-body .time-item.rfid-prompt {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    /* Extra breathing room from the top so the icon/text isn't
+       crammed against the top edge of the time-section card. */
+    padding-top: 18px;
+    padding-bottom: 6px;
+
+    color: #16a34a;   /* green theme */
+}
+
+.profile-modal-body .rfid-prompt .rfid-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+
+    /* Very light green fill so the icon "pops" without shouting. */
+    background: #f0fdf4;
+
+    /* Subtle green border ring around the icon. */
+    border: 1.5px solid #bbf7d0;
+
+    color: #16a34a;   /* green icon stroke */
+    margin-bottom: 4px;
+
+    /* Soft green glow so it reads as an active/positive cue. */
+    box-shadow: 0 2px 8px rgba(22, 163, 74, 0.12);
+}
+
+.profile-modal-body .rfid-prompt .rfid-icon svg {
+    display: block;
+}
+
+.profile-modal-body .rfid-prompt .rfid-text {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+
+    /* Slightly darker green for contrast on white/light-grey bg. */
+    color: #15803d;
+    text-align: center;
+    line-height: 1.3;
+}
+
+/* ========================================================================
+   RFID Tap Modal — check/X result cell
+   ======================================================================== */
+
+.profile-modal-body .time-item.tap-result {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding-top: 12px;
+    padding-bottom: 6px;
+}
+
+.profile-modal-body .tap-result .tap-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    margin-bottom: 2px;
+}
+
+.profile-modal-body .tap-result .tap-text {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    text-align: center;
+    line-height: 1.25;
+}
+
+/* ---- Green check (known employee) ---- */
+.profile-modal-body .tap-result.tap-ok .tap-icon {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #16a34a;
+    box-shadow: 0 2px 8px rgba(22, 163, 74, 0.15);
+}
+
+.profile-modal-body .tap-result.tap-ok .tap-text {
+    color: #15803d;
+}
+
+/* ---- Red X (unknown employee) ---- */
+.profile-modal-body .tap-result.tap-fail .tap-icon {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.15);
+}
+
+.profile-modal-body .tap-result.tap-fail .tap-text {
+    color: #b91c1c;
+}
+
+/* Unknown avatar / name colouring */
+.profile-modal-body .profile-avatar.unknown-avatar {
+    background: #f1f5f9;
+    color: #94a3b8;
+    border-color: #f1f5f9;
+}
+
+.profile-modal-body .profile-info .unknown-name {
+    color: #64748b;
+}
+
+.profile-modal-body .profile-info .role-badge.unknown {
+    background: #f1f5f9;
+    color: #64748b;
+}
+
+.profile-modal-body .profile-info .id-row .value.unknown-value {
+    color: #94a3b8;
+}

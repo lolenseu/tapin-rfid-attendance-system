@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>TapIn - Login</title>
+<link rel="icon" type="image/png" href="assets/tapin_icon.png">
+<link rel="stylesheet" href="css/login.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <main class="login-wrap">
+    <!-- FORGOT PASSWORD MODAL - TEMPORARILY DISABLED (inner comments removed to prevent nesting issues) -->
+    <!--
+    <div class="forgot-password-modal-overlay" id="forgotPasswordModal" aria-hidden="true">
+      <div class="forgot-password-modal" role="dialog" aria-modal="true" aria-labelledby="forgotPasswordTitle">
+        <button type="button" class="forgot-password-close" id="closeForgotPasswordModal" aria-label="Close forgot password dialog">×</button>
+
+        <div id="forgotPasswordStep1" class="forgot-password-step active">
+          <div class="forgot-password-icon"><i class="fa-solid fa-envelope"></i></div>
+          <h2 id="forgotPasswordTitle">Password Reset</h2>
+          <p>Enter your email address to reset your password</p>
+          <form id="forgotPasswordEmailForm">
+            <div class="field">
+              <input type="email" name="email" id="forgotPasswordEmail" placeholder="Enter your email address" required>
+            </div>
+            <button type="submit" class="btn-primary" id="forgotPasswordEmailSubmit">Send Code</button>
+            <p class="form-message" id="forgotPasswordEmailMessage" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+
+        <div id="forgotPasswordStep2" class="forgot-password-step" style="display: none;">
+          <div class="forgot-password-icon"><i class="fa-solid fa-key"></i></div>
+          <h2 id="forgotPasswordTitle">Verify Code</h2>
+          <p>If your email is registered, we've sent a 6-digit code. Enter it below to verify your identity.</p>
+          <form id="forgotPasswordCodeForm">
+            <div class="code-inputs-wrapper">
+              <input type="text" maxlength="1" class="code-input" inputmode="numeric" pattern="[0-9]" aria-label="Digit 1">
+              <input type="text" maxlength="1" class="code-input" inputmode="numeric" pattern="[0-9]" aria-label="Digit 2">
+              <input type="text" maxlength="1" class="code-input" inputmode="numeric" pattern="[0-9]" aria-label="Digit 3">
+              <input type="text" maxlength="1" class="code-input" inputmode="numeric" pattern="[0-9]" aria-label="Digit 4">
+              <input type="text" maxlength="1" class="code-input" inputmode="numeric" pattern="[0-9]" aria-label="Digit 5">
+              <input type="text" maxlength="1" class="code-input" inputmode="numeric" pattern="[0-9]" aria-label="Digit 6">
+            </div>
+            <input type="hidden" name="code" id="forgotPasswordCode">
+            <button type="submit" class="btn-primary" id="forgotPasswordCodeSubmit">Verify Code</button>
+            <button type="button" class="btn-link" id="forgotPasswordResendCode">Resend code (<span id="resendTimer">60</span>s)</button>
+            <p class="form-message" id="forgotPasswordCodeMessage" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+
+        <div id="forgotPasswordStep3" class="forgot-password-step" style="display: none;">
+          <div class="forgot-password-icon"><i class="fa-solid fa-lock"></i></div>
+          <h2 id="forgotPasswordTitle">Set New Password</h2>
+          <p>Enter your new password (minimum 8 characters)</p>
+          <form id="forgotPasswordResetForm">
+            <div class="field">
+              <input type="password" name="newPassword" id="forgotPasswordNewPassword" placeholder="Enter new password" required>
+            </div>
+            <div class="field">
+              <input type="password" name="confirmPassword" id="forgotPasswordConfirmPassword" placeholder="Confirm new password" required>
+            </div>
+            <button type="submit" class="btn-primary" id="forgotPasswordResetSubmit">Reset Password</button>
+            <p class="form-message" id="forgotPasswordResetMessage" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+      </div>
+    </div>
+    -->
+
+    <!-- LOCKOUT MODAL - TEMPORARILY DISABLED (inner comments removed to prevent nesting issues) -->
+    <!--
+    <div class="lockout-modal-overlay" id="lockoutModal" aria-hidden="true">
+      <div class="lockout-modal" role="dialog" aria-modal="true" aria-labelledby="lockoutTitle">
+        <div class="lockout-icon"><i class="fa-solid fa-lock"></i></div>
+        <h2 id="lockoutTitle">Account and IP Temporarily Locked</h2>
+        <p id="lockoutMessage">Too many failed login attempts. Please try again in 15 minutes.</p>
+        <div class="lockout-timer" id="lockoutTimer">15:00</div>
+        <button type="button" class="btn-primary" id="lockoutCloseBtn">OK</button>
+      </div>
+    </div>
+    -->
+
+    <!-- Logos outside the login card - positioned at top left of the page -->
+    <div class="top-logos-container">
+      <img src="./assets/ispsc_logo.png" alt="ISPSC Logo" class="top-logo">
+      <img src="./assets/bagong_pilipinas_logo.png" alt="Bagong Philipinas Logo" class="top-logo">
+    </div>
+
+    <div class="login-card">
+
+      <div class="logo-area">
+          <p class="eyebrow">TAPIN · ISPSC TAGUDIN</p>
+          <h1>RFID Attendance System</h1>
+          <p class="subtitle">Sign in to manage attendance securely.</p>
+      </div>
+
+      <form id="loginForm" novalidate>
+
+        <label class="field">
+          <span class="field-label">Username or Email</span>
+          <input type="text" name="username" id="username" placeholder="Enter your username or email" autocomplete="username email" required>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Password</span>
+          <span class="password-wrap">
+            <input type="password" name="password" id="password" placeholder="Enter your password" autocomplete="current-password" required>
+            <button type="button" class="password-toggle" id="passwordToggle" aria-label="Show password" title="Show password"><i class="fa-solid fa-eye" aria-hidden="true"></i></button>
+          </span>
+        </label>
+
+        <div class="row-between">
+          <label class="checkbox">
+            <input type="checkbox" name="remember">
+            <span>Remember me</span>
+          </label>
+          <!---<a href="#" class="link-muted" id="forgotPasswordLink">Forgot password?</a>--->
+        </div>
+
+        <button type="submit" class="btn-primary"><span class="button-label">Sign In</span><span class="button-loading" aria-hidden="true">Signing in...</span></button>
+
+        <p class="form-message" id="formMessage" role="status" aria-live="polite"></p>
+
+      </form>
+
+      <p class="footnote">
+        Having trouble logging in? Contact your system administrator.
+      </p>
+
+    </div>
+  </main>
+
+<script src="js/config.js"></script>
+<script src="js/login.js"></script>
+</body>
+</html>
