@@ -111,6 +111,9 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "tapin-development-secret-key")
 app.permanent_session_lifetime = timedelta(minutes=30)
 
+# Load system settings from MongoDB (no persistent filesystem on Vercel)
+settings = load_settings()
+
 # ============================================================================
 # ENVIRONMENT DETECTION
 # ============================================================================
@@ -604,70 +607,6 @@ FACE_SCAN_ALLOW_DIRECT_DTR = False
 # The file resets automatically at midnight:
 #   - The scheduler calls reset_daily_stats_if_needed() on the new day.
 #   - Every read/write also checks the date and resets if needed.
-# ============================================================================
-
-
-
-
-
-
-# ============================================================================
-# POSTGRESQL SNAPSHOT — RUNS EVERY MIDNIGHT
-# ============================================================================
-# Mirrors every file under storage/ into PostgreSQL. Each path is stored
-# alongside its exact bytes and MIME type; removed files are removed from the
-# snapshot as well. The replacement is atomic within one database transaction.
-#
-# Called from:
-#   • the scheduler thread when the local date changes at 00:00
-# Database writes are intentionally not performed by ordinary API requests.
-# ============================================================================
-
-
-
-
-
-
-
-
-
-        with get_cursor(commit=True) as cur:
-            for e in ev.get("scan_events", []):
-                cur.execute("""
-                    INSERT INTO scan_events
-                        (rfid, scanned_at, scanned_on, scan_type, confidence)
-                    VALUES (%s, %s, %s, %s, %s)
-                """, (
-                    e.get("rfid") or "",
-                    e.get("scanned_at") or datetime.now(),
-                    e.get("scanned_on") or datetime.now().date(),
-                    e.get("scan_type") or None,
-                    e.get("confidence") if e.get("confidence") is not None else None,
-                ))
-                event_count += 1
-
-    # activity_feed.json -> activities
-    if os.path.exists(ACTIVITY_FEED_FILE):
-        with open(ACTIVITY_FEED_FILE, "r", encoding="utf-8") as f:
-            af = json.load(f)
-        with get_cursor(commit=True) as cur:
-            for a in af.get("activities", []):
-                u = a.get("user") or {}
-                cur.execute("""
-                    INSERT INTO activities
-                        (action, details, type, user_name, user_uid, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                """, (
-                    a.get("action") or "",
-                    a.get("details") or "",
-                    a.get("type") or "system",
-                    u.get("name") if u else None,
-                    u.get("uid") if u else None,
-                    a.get("timestamp") or datetime.now(),
-                ))
-                act_count += 1
-
-    return scan_count, event_count, act_count
 
 
 # _mysql_sync_daily_stats removed — daily stats now stored in MongoDB via mongodb_storage.
@@ -689,42 +628,6 @@ FACE_SCAN_ALLOW_DIRECT_DTR = False
 ## Functions ------------------------------------
 # Image metadata handled by save_profile_metadata() in mongodb_storage.
 
-
-# Load settings
-def load_settings():
-    """Load settings from JSON file"""
-    if not os.path.exists(SETTINGS_FILE):
-        # Create default settings file
-        save_settings(DEFAULT_SETTINGS)
-        return DEFAULT_SETTINGS.copy()
-
-    try:
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            # Merge with defaults to ensure all keys exist
-            merged = DEFAULT_SETTINGS.copy()
-            for key in merged:
-                if key in data:
-                    if isinstance(merged[key], dict) and isinstance(data[key], dict):
-                        merged[key].update(data[key])
-                    else:
-                        merged[key] = data[key]
-            return merged
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading settings file: {e}")
-        return DEFAULT_SETTINGS.copy()
-
-# Save settings
-def save_settings(settings_data):
-    """Save settings to JSON file"""
-    os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(settings_data, f, indent=4)
-        f.write("\n")
-    print(f"Settings saved to {SETTINGS_FILE}")
-
-# Load settings on startup
-settings = load_settings()
 
 # Compute the required daily work hours from the current settings.
 # This is what UT / OT are measured against — it replaces the old
@@ -983,52 +886,6 @@ def build_dtr_dict(year, month):
             "pm_out_24": ""
         }
     return dtr
-
-# Find or create a DTR record using the user's identity fields.
-def get_attendance_record(employee, scan_date):
-    """
-    Find existing attendance record for a user and month, or create a new one.
-    Uses DTR format with date-keyed entries.
-    """
-    month_key = scan_date.strftime("%Y-%m")
-    month_display = scan_date.strftime("%B %Y")
-    uid = employee.get("uid")
-
-    # First try to find existing record for this user and month
-    for record in attendance_records:
-        if record.get("uid") == uid and record.get("month") == month_key:
-            print(f"Found existing record for {employee.get('firstname')} for month {month_key}")
-            return record
-
-    # No record exists - create a new one with DTR format
-    existing_ids = []
-    for r in attendance_records:
-        try:
-            if str(r.get("id", "")).isdigit():
-                existing_ids.append(int(r.get("id")))
-        except:
-            pass
-
-    new_id = str(max(existing_ids + [0]) + 1).zfill(3)
-
-    record = {
-        "id": new_id,
-        "uid": uid,
-        "employeeid": employee.get("employeeid", ""),
-        "rfid": employee.get("rfid", ""),
-        "fullname": f"{employee.get('firstname', '')} {employee.get('lastname', '')}".strip(),
-        "position": employee.get("position", ""),
-        "department": employee.get("department", ""),
-        "month": month_key,
-        "month_display": month_display,
-        "dtr": build_dtr_dict(scan_date.year, scan_date.month),
-        "total_hours": "0.00",
-        "total_ut": "0.00",
-        "total_ot": "0.00"
-    }
-    attendance_records.append(record)
-    print(f"Created new attendance record for {record['fullname']} for month {month_key}")
-    return record
 
 # Determine if a time is AM or PM period
 # NOTE: Kept for backwards compatibility but no longer used to pick the slot.
@@ -2633,19 +2490,6 @@ def delete_single_notification(rfid, notification_id):
 
     return jsonify({"status": "success", "message": "Notification deleted"}), 200
 
-def load_calendar_events():
-    """Load persistent, organization-wide calendar events."""
-    if not os.path.exists(CALENDAR_EVENTS_FILE):
-        return []
-    with open(CALENDAR_EVENTS_FILE, "r", encoding="utf-8") as f:
-        events = json.load(f)
-    if not isinstance(events, list) or any(
-        not isinstance(event, dict) or not isinstance(event.get("date"), str)
-        for event in events
-    ):
-        raise ValueError("Calendar events file contains invalid data")
-    return events
-
 
 def is_holiday_date(event_date):
     """Return whether the calendar marks this date as a holiday."""
@@ -2654,16 +2498,6 @@ def is_holiday_date(event_date):
         and str(event.get("event_type", "")).strip().lower() == "holiday"
         for event in load_calendar_events()
     )
-
-
-def save_calendar_events(events):
-    """Atomically persist organization-wide calendar events."""
-    os.makedirs(os.path.dirname(CALENDAR_EVENTS_FILE), exist_ok=True)
-    temp_path = CALENDAR_EVENTS_FILE + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(events, f, indent=2)
-        f.write("\n")
-    os.replace(temp_path, CALENDAR_EVENTS_FILE)
 
 
 def get_calendar_request_user():
