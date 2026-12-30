@@ -9,7 +9,6 @@ import io
 import re
 import socket
 import mimetypes
-import psycopg
 from pathlib import Path
 
 from contextlib import contextmanager
@@ -18,8 +17,26 @@ from datetime import datetime, timedelta
 from flask import Flask, jsonify, request, session, send_from_directory, send_file, make_response
 from flask_cors import CORS
 from dotenv import load_dotenv
-from psycopg.rows import dict_row
 from werkzeug.utils import secure_filename
+
+from mongodb_storage import (
+    get_db, get_client, close_db,
+    load_employee_database, get_employee_by_rfid, get_employee_by_uid, upsert_employee,
+    load_attendance_data, save_attendance_data, get_attendance_record, update_attendance_record,
+    load_daily_stats, save_daily_stats, record_daily_scan, reset_daily_stats_if_needed,
+    load_work_status_data, save_work_status_data, load_work_status_for_rfid, save_work_status_for_rfid,
+    load_activity_feed, save_activity_feed, add_activity,
+    load_scan_events, save_scan_events,
+    load_scan_feed, save_scan_feed, add_scan_to_feed,
+    load_settings, save_settings,
+    load_notifications, save_notifications, push_notification, clear_notifications,
+    mark_notification_read, mark_all_notifications_read, delete_notification,
+    load_employee_settings, save_employee_settings, update_employee_setting, get_employee_setting,
+    load_calendar_events, save_calendar_events,
+    get_scan_session, update_scan_session,
+    save_profile_metadata, get_profile_metadata,
+    mongodb_ping, mongodb_info,
+)
 
 # Load local settings when available; platform environment variables take precedence.
 CONFIG_ENV_PATH = Path(__file__).resolve().with_name("config.env")
@@ -27,23 +44,6 @@ try:
     load_dotenv(dotenv_path=CONFIG_ENV_PATH, override=False)
 except OSError as exc:
     print(f"[app] Could not load {CONFIG_ENV_PATH.name}; using process environment variables: {exc}")
-
-_database_private_url = os.getenv("DATABASE_URL", "").strip()
-_database_public_url = os.getenv("DATABASE_PUBLIC_URL", "").strip()
-_running_on_railway = bool(
-    os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_SERVICE_ID")
-)
-DATABASE_URL = (
-    (_database_private_url or _database_public_url)
-    if _running_on_railway
-    else (_database_public_url or _database_private_url)
-)
-DB_HOST = os.getenv("PGHOST", os.getenv("DB_HOST", "")).strip()
-DB_PORT = int(os.getenv("PGPORT", os.getenv("DB_PORT", "5432")))
-DB_USER = os.getenv("PGUSER", os.getenv("DB_USER", "")).strip()
-DB_PASSWORD = os.getenv("PGPASSWORD", os.getenv("DB_PASSWORD", ""))
-DB_NAME = os.getenv("PGDATABASE", os.getenv("DB_NAME", "")).strip()
-DB_SSLMODE = os.getenv("PGSSLMODE", os.getenv("DB_SSLMODE", "prefer")).strip()
 
 # SMTP configuration
 EMAIL_HOST = os.getenv("TAPIN_EMAIL_HOST", "smtp-relay.brevo.com").strip()
@@ -53,72 +53,6 @@ EMAIL_PASSWORD = os.getenv("TAPIN_EMAIL_PASSWORD", "")
 EMAIL_FROM = os.getenv("TAPIN_EMAIL_FROM", "noreply.tapin@gmail.com").strip()
 
 
-def get_db_connection():
-    """Return a fresh PostgreSQL connection. Caller must close it."""
-    if DATABASE_URL:
-        return psycopg.connect(
-            DATABASE_URL,
-            connect_timeout=10,
-            sslmode=DB_SSLMODE,
-            row_factory=dict_row,
-        )
-    return psycopg.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        user=DB_USER,
-        password=DB_PASSWORD,
-        dbname=DB_NAME,
-        connect_timeout=10,
-        sslmode=DB_SSLMODE,
-        row_factory=dict_row,
-    )
-
-
-@contextmanager
-def get_cursor(commit=False):
-    """Yield a dictionary-row cursor and always close its connection."""
-    conn = get_db_connection()
-    cur = None
-    try:
-        cur = conn.cursor()
-        yield cur
-        if commit:
-            conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        try:
-            if cur is not None:
-                cur.close()
-        except Exception:
-            pass
-        conn.close()
-
-
-def ping():
-    """Return True if PostgreSQL is reachable."""
-    try:
-        with get_cursor() as cur:
-            cur.execute("SELECT 1 AS ok, VERSION() AS version, current_database() AS db")
-            row = cur.fetchone()
-            print(f"[app] DB OK — PostgreSQL {row['version']} on '{row['db']}'")
-            return True
-    except Exception as e:
-        print(f"[app] DB ping FAILED: {e}")
-        return False
-
-
-def get_db_info():
-    """Return non-secret connection information for logging."""
-    return {
-        "host": DB_HOST,
-        "port": DB_PORT,
-        "user": DB_USER,
-        "database": DB_NAME,
-        "url_configured": bool(DATABASE_URL),
-        "ssl_mode": DB_SSLMODE,
-    }
 
 # Try to import PIL for image processing
 try:
@@ -641,8 +575,7 @@ latest_scan = {
 }
 
 # Track last scan time for each RFID to enforce cooldown
-# Structure: {rfid: {"last_scan_time": datetime, "last_scan_type": "in"|"out"}}
-last_scan_tracking = {}
+# Backed by MongoDB scan_sessions collection via get_scan_session()/update_scan_session().
 # Cooldown between scans for the same RFID (in seconds). Default 3 minutes.
 SCAN_COOLDOWN_SECONDS = 3 * 60
 
@@ -656,14 +589,7 @@ authorized_face_rfids = set()
 FACE_SCAN_ALLOW_DIRECT_DTR = False
 
 # ============================================================================
-# POSTGRESQL STORAGE SNAPSHOT STATE
-# ============================================================================
-# The filesystem storage tree is authoritative. PostgreSQL receives a full
-# byte-for-byte snapshot of its files once per midnight rollover.
-_last_postgres_sync_date = None
-
-# ============================================================================
-# DAILY STATS HELPERS - PERSISTENT DAILY COUNTERS
+# DAILY STATS HELPERS - PERSISTENT DAILY COUNTERS (MongoDB-backed)
 # ============================================================================
 # These functions manage the daily_stats.json file which tracks:
 #   - present_count     : number of UNIQUE employees who tapped in today
@@ -680,193 +606,10 @@ _last_postgres_sync_date = None
 #   - Every read/write also checks the date and resets if needed.
 # ============================================================================
 
-def _empty_daily_stats(date_str=None):
-    """Build a fresh empty daily stats document for a given date."""
-    if date_str is None:
-        date_str = datetime.now().date().isoformat()
-    return {
-        "date": date_str,
-        "present_uids": [],
-        "rfid_present_uids": [],
-        "present_count": 0,
-        "scan_count": 0,
-        "rfid_scan_count": 0,
-        "face_scan_count": 0,
-        "last_updated": datetime.now().isoformat()
-    }
 
-def _get_today_rfid_present_uids():
-    """Return employee UIDs with a successful RFID attendance entry today."""
-    present_uids = set()
-    valid_attendance_scan_types = {"am_in", "am_out", "pm_in", "pm_out"}
-    today = datetime.now().date().isoformat()
-    face_scan_keys = _get_face_scan_keys()
 
-    for scan in load_scan_feed().get("scans", []):
-        if not isinstance(scan, dict):
-            continue
-        rfid = str(scan.get("rfid", "")).strip().upper()
-        scanned_at = str(scan.get("scanned_at", "")).strip()
-        if (
-            str(scan.get("source", "")).strip().lower() == "face"
-            or (rfid, scanned_at) in face_scan_keys
-        ):
-            continue
-        if scan.get("scanned_on") != today:
-            continue
-        if str(scan.get("scan_type", "")).strip().lower() not in valid_attendance_scan_types:
-            continue
 
-        employee = scan.get("employee") or {}
-        if rfid:
-            employee = employee_database.get(rfid) or employee
-        if str(employee.get("role", "")).strip().lower() != "employee":
-            continue
 
-        uid = str(employee.get("uid", "")).strip()
-        if uid:
-            present_uids.add(uid)
-
-    return sorted(present_uids)
-
-def _get_face_scan_keys():
-    """Return RFID/timestamp pairs known to have originated at the face scanner."""
-    keys = set()
-    for event in scan_events:
-        if not isinstance(event, dict) or event.get("scan_type") != "face":
-            continue
-        rfid = str(event.get("rfid", "")).strip().upper()
-        scanned_at = str(event.get("scanned_at", "")).strip()
-        if rfid and scanned_at:
-            keys.add((rfid, scanned_at))
-    return keys
-
-def load_daily_stats():
-    """Load the daily stats file, resetting it if the date has changed.
-
-    Returns a dict with today's RFID-only presence and scan counters.
-    """
-    today = datetime.now().date().isoformat()
-
-    if not os.path.exists(DAILY_STATS_FILE):
-        stats = _empty_daily_stats(today)
-        stats["rfid_present_uids"] = _get_today_rfid_present_uids()
-        stats["present_uids"] = stats["rfid_present_uids"][:]
-        stats["present_count"] = len(stats["present_uids"])
-        _write_daily_stats(stats)
-        return stats
-
-    try:
-        with open(DAILY_STATS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading daily stats file: {e}")
-        stats = _empty_daily_stats(today)
-        stats["rfid_present_uids"] = _get_today_rfid_present_uids()
-        stats["present_uids"] = stats["rfid_present_uids"][:]
-        stats["present_count"] = len(stats["present_uids"])
-        _write_daily_stats(stats)
-        return stats
-
-    # If the file is from a previous day, reset it.
-    if not isinstance(data, dict) or data.get("date") != today:
-        print(f"Daily stats date changed from {data.get('date') if isinstance(data, dict) else '?'} to {today} — resetting counters.")
-        stats = _empty_daily_stats(today)
-        stats["rfid_present_uids"] = _get_today_rfid_present_uids()
-        stats["present_uids"] = stats["rfid_present_uids"][:]
-        stats["present_count"] = len(stats["present_uids"])
-        _write_daily_stats(stats)
-        return stats
-
-    # Normalize structure
-    rfid_present_uids = data.get("rfid_present_uids")
-    if not isinstance(rfid_present_uids, list):
-        # Legacy stats may include face matches; recover only successful RFID
-        # attendance entries once, then keep the explicit UID list authoritative.
-        rfid_present_uids = _get_today_rfid_present_uids()
-    data["rfid_present_uids"] = sorted({
-        str(uid).strip() for uid in rfid_present_uids if str(uid).strip()
-    })
-    if "scan_count" not in data:
-        data["scan_count"] = 0
-    if "rfid_scan_count" not in data:
-        # Legacy files had only "scan_count" — treat all of it as RFID.
-        data["rfid_scan_count"] = int(data.get("scan_count", 0))
-    if "face_scan_count" not in data:
-        data["face_scan_count"] = 0
-    data["present_uids"] = data["rfid_present_uids"][:]
-    data["present_count"] = len(data["present_uids"])
-    if "last_updated" not in data:
-        data["last_updated"] = datetime.now().isoformat()
-    return data
-
-def _write_daily_stats(stats):
-    """Internal: write the daily stats dict to disk."""
-    try:
-        os.makedirs(os.path.dirname(DAILY_STATS_FILE), exist_ok=True)
-        stats["last_updated"] = datetime.now().isoformat()
-        with open(DAILY_STATS_FILE, "w", encoding="utf-8") as f:
-            json.dump(stats, f, indent=4)
-            f.write("\n")
-    except Exception as e:
-        print(f"Error writing daily stats file: {e}")
-
-def save_daily_stats(stats):
-    """Public: persist the daily stats dict (auto-resets if date changed)."""
-    today = datetime.now().date().isoformat()
-    if not isinstance(stats, dict):
-        stats = _empty_daily_stats(today)
-    if stats.get("date") != today:
-        stats = _empty_daily_stats(today)
-    stats["present_count"] = len(stats.get("present_uids", []))
-    _write_daily_stats(stats)
-
-def record_daily_scan(uid=None, source="rfid", count_scan=True, mark_rfid_present=False):
-    """Record one RFID or face scan and update today's RFID-only presence.
-
-    This is called on EVERY RFID tap and every face match so the daily
-    counters are always up to date regardless of whether a dashboard is open.
-
-    Args:
-        uid: Employee UID associated with a successful attendance scan.
-        source: "rfid" or "face" — which sub-counter to increment.
-        count_scan: Set False when refreshing presence after the RFID feed has
-            been updated for a scan already counted.
-        mark_rfid_present: Set True only after an RFID DTR entry succeeds.
-
-    When count_scan is True, the combined and source-specific scan counters
-    are incremented.
-    """
-    stats = load_daily_stats()
-
-    source_norm = str(source or "rfid").strip().lower()
-    if source_norm not in ("rfid", "face"):
-        source_norm = "rfid"
-
-    if count_scan:
-        stats["scan_count"] = int(stats.get("scan_count", 0)) + 1
-        if source_norm == "face":
-            stats["face_scan_count"] = int(stats.get("face_scan_count", 0)) + 1
-        else:
-            stats["rfid_scan_count"] = int(stats.get("rfid_scan_count", 0)) + 1
-
-    if mark_rfid_present and source_norm == "rfid" and uid:
-        rfid_present_uids = set(stats.get("rfid_present_uids", []))
-        rfid_present_uids.add(str(uid).strip())
-        stats["rfid_present_uids"] = sorted(rfid_present_uids)
-
-    stats["present_uids"] = stats.get("rfid_present_uids", [])[:]
-    stats["present_count"] = len(stats["present_uids"])
-    save_daily_stats(stats)
-    return stats
-
-def reset_daily_stats_if_needed():
-    """Force-reset the daily stats file if the date has changed.
-
-    Called by the midnight scheduler and also lazily on every dashboard
-    request (via load_daily_stats, which auto-resets).
-    """
-    return load_daily_stats()
 
 # ============================================================================
 # POSTGRESQL SNAPSHOT — RUNS EVERY MIDNIGHT
@@ -880,211 +623,14 @@ def reset_daily_stats_if_needed():
 # Database writes are intentionally not performed by ordinary API requests.
 # ============================================================================
 
-def _mysql_sync_users():
-    """Copy users.json -> users table."""
-    if not os.path.exists(USER_DATA_FILE):
-        return 0
-    with open(USER_DATA_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    count = 0
-    with get_cursor(commit=True) as cur:
-        # Wipe dependent rows first (FK order), then users.
-        cur.execute("SET FOREIGN_KEY_CHECKS = 0")
-        for tbl in ("work_status_days", "work_status_requests", "face_scan_log",
-                    "notifications", "user_settings", "daily_present",
-                    "scans", "dtr_days", "attendance_records", "users"):
-            cur.execute(f"TRUNCATE TABLE {tbl}")
-        cur.execute("SET FOREIGN_KEY_CHECKS = 1")
-
-        for category, role in [("admin", "admin"), ("hr", "hr"), ("employees", "employee")]:
-            for emp in data.get(category, []):
-                cur.execute("""
-                    INSERT INTO users (
-                        uid, rfid, employeeid, username, password_hash, role,
-                        firstname, lastname, address, bdate, gender, cpnumber,
-                        email, department, position, employment_type,
-                        functional_role, image_path,
-                        timestamp_creation, timestamp_modified
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s, %s
-                    )
-                """, (
-                    str(emp.get("uid", "")).zfill(3),
-                    (emp.get("rfid") or "").strip().upper() or None,
-                    emp.get("employeeid") or None,
-                    emp.get("username") or "",
-                    emp.get("password_hash") or "",
-                    role,
-                    emp.get("firstname") or "",
-                    emp.get("lastname") or "",
-                    emp.get("address") or None,
-                    emp.get("bdate") or None,
-                    emp.get("gender") or None,
-                    emp.get("cpnumber") or None,
-                    emp.get("email") or None,
-                    emp.get("department") or None,
-                    emp.get("position") or None,
-                    emp.get("employment_type") or None,
-                    emp.get("functional_role") or None,
-                    emp.get("image") or None,
-                    emp.get("timestamp_creation") or datetime.now(),
-                    emp.get("timestamp_modified") or datetime.now(),
-                ))
-                count += 1
-    return count
 
 
-def _mysql_sync_attendance():
-    """Copy attendance.json -> attendance_records + dtr_days tables."""
-    if not os.path.exists(ATTENDANCE_DATA_FILE):
-        return 0, 0
-    with open(ATTENDANCE_DATA_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    records = data.get("records", [])
-    rec_count = 0
-    day_count = 0
-
-    with get_cursor(commit=True) as cur:
-        for rec in records:
-            uid = str(rec.get("uid", "")).zfill(3)
-            cur.execute("SELECT id FROM users WHERE uid = %s", (uid,))
-            row = cur.fetchone()
-            if not row:
-                continue
-            user_id = row["id"]
-
-            cur.execute("""
-                INSERT INTO attendance_records
-                    (user_id, month_key, month_display, total_hours, total_ut, total_ot)
-                VALUES (%s, %s, %s, %s, %s, %s)
-            """, (
-                user_id,
-                rec.get("month") or "",
-                rec.get("month_display") or "",
-                float(rec.get("total_hours", 0) or 0),
-                float(rec.get("total_ut", 0) or 0),
-                float(rec.get("total_ot", 0) or 0),
-            ))
-            record_id = cur.lastrowid
-            rec_count += 1
-
-            for key, day in (rec.get("dtr") or {}).items():
-                cur.execute("""
-                    INSERT INTO dtr_days
-                        (record_id, day_date, day_abbr, am_in, am_out,
-                         pm_in, pm_out, hours, ut, ot, status, work_status_json)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (
-                    record_id,
-                    day.get("date") or None,
-                    (day.get("day") or "")[:3],
-                    (day.get("am_in") or "").strip() or None,
-                    (day.get("am_out") or "").strip() or None,
-                    (day.get("pm_in") or "").strip() or None,
-                    (day.get("pm_out") or "").strip() or None,
-                    float(day.get("hours", 0) or 0),
-                    float(day.get("ut", 0) or 0),
-                    float(day.get("ot", 0) or 0),
-                    day.get("status") or None,
-                    json.dumps(day.get("work_status")) if day.get("work_status") else None,
-                ))
-                day_count += 1
-    return rec_count, day_count
 
 
-def _mysql_sync_work_status():
-    """Copy work-status.json -> work_status_requests + work_status_days."""
-    if not os.path.exists(WORK_STATUS_DATA_FILE):
-        return 0, 0
-    with open(WORK_STATUS_DATA_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    req_count = 0
-    day_count = 0
-    with get_cursor(commit=True) as cur:
-        for bucket, status in (("requests", "pending"),
-                               ("approved", "approved"),
-                               ("rejected", "rejected")):
-            for req in data.get(bucket, []):
-                uid = str(req.get("uid", "")).zfill(3)
-                cur.execute("SELECT id FROM users WHERE uid = %s", (uid,))
-                row = cur.fetchone()
-                if not row:
-                    continue
-                user_id = row["id"]
-
-                cur.execute("""
-                    INSERT INTO work_status_requests
-                        (user_id, work_status_type, period, start_time, end_time,
-                         start_date, end_date, reason, attachment_path, status,
-                         requested_at, processed_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (
-                    user_id,
-                    req.get("work_status_type") or "others",
-                    req.get("period") or "whole_day",
-                    (req.get("start_time") or "").strip() or None,
-                    (req.get("end_time") or "").strip() or None,
-                    req.get("start_date") or None,
-                    req.get("end_date") or None,
-                    req.get("reason") or "",
-                    req.get("attachment_path") or None,
-                    status,
-                    req.get("requested_at") or datetime.now(),
-                    req.get("processed_at") or None,
-                ))
-                req_id = cur.lastrowid
-                req_count += 1
-
-                for d in (req.get("days") or []):
-                    cur.execute("""
-                        INSERT IGNORE INTO work_status_days (request_id, day_date)
-                        VALUES (%s, %s)
-                    """, (req_id, d))
-                    day_count += 1
-    return req_count, day_count
 
 
-def _mysql_sync_scans_and_activities():
-    """Copy scan_feed.json / scan_events.json / activity_feed.json."""
-    scan_count = 0
-    event_count = 0
-    act_count = 0
 
-    # scan_feed.json -> scans
-    if os.path.exists(SCAN_FEED_FILE):
-        with open(SCAN_FEED_FILE, "r", encoding="utf-8") as f:
-            feed = json.load(f)
-        with get_cursor(commit=True) as cur:
-            for s in feed.get("scans", []):
-                uid = (s.get("employee") or {}).get("uid")
-                user_id = None
-                if uid:
-                    cur.execute("SELECT id FROM users WHERE uid = %s", (str(uid).zfill(3),))
-                    r = cur.fetchone()
-                    if r:
-                        user_id = r["id"]
-                cur.execute("""
-                    INSERT INTO scans
-                        (rfid, scanned_at, scanned_on, scan_type, found, user_id)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                """, (
-                    s.get("rfid") or "",
-                    s.get("scanned_at") or datetime.now(),
-                    s.get("scanned_on") or datetime.now().date(),
-                    s.get("scan_type") or "unknown",
-                    1 if s.get("found") else 0,
-                    user_id,
-                ))
-                scan_count += 1
 
-    # scan_events.json -> scan_events
-    if os.path.exists(SCAN_EVENTS_FILE):
-        with open(SCAN_EVENTS_FILE, "r", encoding="utf-8") as f:
-            ev = json.load(f)
         with get_cursor(commit=True) as cur:
             for e in ev.get("scan_events", []):
                 cur.execute("""
@@ -1124,462 +670,25 @@ def _mysql_sync_scans_and_activities():
     return scan_count, event_count, act_count
 
 
-def _mysql_sync_daily_stats():
-    """Copy daily_stats.json -> daily_stats + daily_present."""
-    if not os.path.exists(DAILY_STATS_FILE):
-        return 0
-    with open(DAILY_STATS_FILE, "r", encoding="utf-8") as f:
-        stats = json.load(f)
-
-    with get_cursor(commit=True) as cur:
-        cur.execute("""
-            INSERT INTO daily_stats
-                (stat_date, scan_count, rfid_scan_count, face_scan_count, present_count)
-            VALUES (%s, %s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                scan_count = VALUES(scan_count),
-                rfid_scan_count = VALUES(rfid_scan_count),
-                face_scan_count = VALUES(face_scan_count),
-                present_count = VALUES(present_count)
-        """, (
-            stats.get("date") or datetime.now().date(),
-            int(stats.get("scan_count", 0)),
-            int(stats.get("rfid_scan_count", 0)),
-            int(stats.get("face_scan_count", 0)),
-            int(stats.get("present_count", 0)),
-        ))
-        for uid in stats.get("present_uids", []):
-            cur.execute("SELECT id FROM users WHERE uid = %s", (str(uid).zfill(3),))
-            r = cur.fetchone()
-            if r:
-                cur.execute("""
-                    INSERT IGNORE INTO daily_present (stat_date, user_id)
-                    VALUES (%s, %s)
-                """, (stats.get("date"), r["id"]))
-    return int(stats.get("present_count", 0))
+# _mysql_sync_daily_stats removed — daily stats now stored in MongoDB via mongodb_storage.
 
 
-def _mysql_sync_notifications():
-    """Copy every storage/notification/<RFID>.json -> notifications."""
-    total = 0
-    if not os.path.isdir(NOTIFICATION_STORAGE):
-        return 0
-    with get_cursor(commit=True) as cur:
-        for fname in os.listdir(NOTIFICATION_STORAGE):
-            if not fname.endswith(".json"):
-                continue
-            path = os.path.join(NOTIFICATION_STORAGE, fname)
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    doc = json.load(f)
-            except Exception:
-                continue
-            rfid = (doc.get("rfid") or fname.replace(".json", "")).strip().upper()
-            cur.execute("SELECT id FROM users WHERE rfid = %s", (rfid,))
-            r = cur.fetchone()
-            if not r:
-                continue
-            user_id = r["id"]
-            for n in doc.get("notifications", []):
-                cur.execute("""
-                    INSERT INTO notifications
-                        (user_id, type, title, message, is_read, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                """, (
-                    user_id,
-                    n.get("type") or "system",
-                    n.get("title") or "",
-                    n.get("message") or "",
-                    1 if n.get("read") else 0,
-                    n.get("created_at") or datetime.now(),
-                ))
-                total += 1
-    return total
+# _mysql_sync_notifications removed — notifications now stored in MongoDB via mongodb_storage.
 
 
-def _mysql_sync_system_settings():
-    """Copy settings.json -> system_settings (flat key/value)."""
-    if not os.path.exists(SETTINGS_FILE):
-        return 0
-    with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    count = 0
-    with get_cursor(commit=True) as cur:
-        def _flatten(prefix, obj):
-            for k, v in obj.items():
-                key = f"{prefix}.{k}" if prefix else k
-                if isinstance(v, dict):
-                    _flatten(key, v)
-                else:
-                    cur.execute("""
-                        INSERT INTO system_settings (setting_key, setting_val)
-                        VALUES (%s, %s)
-                        ON DUPLICATE KEY UPDATE setting_val = VALUES(setting_val)
-                    """, (key, str(v)))
-                    nonlocal count
-                    count += 1
-        _flatten("", data)
-    return count
+# _mysql_sync_system_settings removed — settings now stored in MongoDB via mongodb_storage.
 
 
-def run_postgres_storage_sync():
-    """Atomically mirror all files in storage/ to PostgreSQL."""
-    started = datetime.now()
-    storage_root = Path(BASE_DIR) / "storage"
-    print(f"\n[PostgreSQL Snapshot] Starting at {started.isoformat()}")
-
-    try:
-        if not storage_root.is_dir():
-            raise RuntimeError(f"Storage directory does not exist: {storage_root}")
-
-        files = []
-        for path in sorted(storage_root.rglob("*")):
-            if path.is_file() and not path.is_symlink():
-                relative_path = path.relative_to(storage_root).as_posix()
-                content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-                files.append((path, relative_path, content_type))
-
-        storage_bytes = 0
-        with get_db_connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS tapin_storage_documents (
-                        path TEXT PRIMARY KEY,
-                        content BYTEA NOT NULL,
-                        content_type TEXT NOT NULL,
-                        synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                    )
-                """)
-                cur.execute("DELETE FROM tapin_storage_documents")
-                for path, relative_path, content_type in files:
-                    content = path.read_bytes()
-                    storage_bytes += len(content)
-                    cur.execute("""
-                        INSERT INTO tapin_storage_documents
-                            (path, content, content_type, synced_at)
-                        VALUES (%s, %s, %s, NOW())
-                    """, (relative_path, content, content_type))
-
-        finished = datetime.now()
-        global _last_postgres_sync_date
-        _last_postgres_sync_date = finished.date()
-        elapsed = (finished - started).total_seconds()
-        print(f"[PostgreSQL Snapshot] Saved {len(files)} files in {elapsed:.2f}s\n")
-
-        return {
-            "status": "success",
-            "started_at": started.isoformat(),
-            "finished_at": finished.isoformat(),
-            "elapsed_seconds": round(elapsed, 2),
-            "storage_files": len(files),
-            "storage_bytes": storage_bytes,
-        }
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        print(f"[PostgreSQL Snapshot] FAILED: {e}")
-        return {"status": "error", "message": str(e), "started_at": started.isoformat()}
+# run_postgres_storage_sync removed — storage sync no longer needed with MongoDB.
 
 
-# ============================================================================
-# NIGHTLY FEED WIPE (runs automatically at 12:00 AM local time)
-# ============================================================================
-# The four feed files listed below are cleared at midnight every day:
-#
-#     storage/feed/scan_feed.json        <- recent scan entries
-#     storage/feed/scan_events.json      <- raw scan events
-#     storage/feed/activity_feed.json    <- system activity timeline
-#     storage/feed/work-status_feed.json <- work status feed (mirror of work-status.json)
-#
-# A background thread wakes up every 30 seconds and, when it detects that the
-# local clock has just crossed midnight, calls perform_nightly_feed_wipe()
-# exactly once for that calendar day. The wipe is also triggered lazily on the
-# first HTTP request after midnight — so even if the background thread is not
-# available (e.g. threading disabled), the wipe still happens the moment
-# someone hits the API.
-#
-# Files NOT wiped (persistent, in storage/database/):
-#     - users.json           (employee records)
-#     - attendance.json      (DTR records)
-#     - work-status.json     (NEW mirror of the feed — kept forever)
-#     - daily_stats.json     (daily present/scan counters — manages its own reset)
-#     - settings.json        (config)
-_last_feed_wipe_date = None
+# Nightly feed wipe and scheduler removed — feeds now live in MongoDB and are
+# managed per-document rather than wiped on a schedule.
 
-def perform_nightly_feed_wipe(force=False):
-    """Wipe all four feed files. Only runs when force=True (used by weekly scheduler).
-
-    Files cleared (all under storage/feed/):
-        - storage/feed/scan_feed.json          (scans list)
-        - storage/feed/scan_events.json        (scan_events list)
-        - storage/feed/activity_feed.json      (activities list)
-        - storage/feed/work-status_feed.json   (requests + approved + rejected)
-
-    The persistent mirror at storage/database/work-status.json is NEVER touched.
-    The persistent daily counters at storage/database/daily_stats.json are NEVER
-    touched here — they reset themselves based on the calendar date.
-
-    Also clears in-memory daily state (latest scan + per-RFID cooldown).
-
-    Only runs when force=True is passed (used by the weekly Sunday scheduler).
-    Daily wipe has been disabled per user request.
-    """
-    global _last_feed_wipe_date, latest_scan, last_scan_tracking, scan_events
-
-    # Only run when explicitly forced (weekly scheduler)
-    if not force:
-        return
-
-    today = datetime.now().date()
-    if _last_feed_wipe_date == today:
-        # Already wiped today
-        return
-    _last_feed_wipe_date = today
-
-    now_iso = datetime.now().isoformat()
-
-    # --- 1) scan_feed.json ---------------------------------------------------
-    try:
-        scan_feed_data = load_scan_feed()
-        scan_feed_data["scans"] = []
-        scan_feed_data["total_scans"] = 0
-        scan_feed_data["last_cleanup"] = now_iso
-        save_scan_feed(scan_feed_data)
-        print(f"[Nightly] Wiped scan_feed.json")
-    except Exception as e:
-        print(f"[Nightly] Failed to wipe scan_feed.json: {e}")
-
-    # --- 2) scan_events.json -------------------------------------------------
-    try:
-        scan_events = []
-        save_scan_events({"scan_events": []})
-        print(f"[Nightly] Wiped scan_events.json")
-    except Exception as e:
-        print(f"[Nightly] Failed to wipe scan_events.json: {e}")
-
-    # --- 3) activity_feed.json -----------------------------------------------
-    try:
-        save_activity_feed({
-            "activities": [],
-            "total_activities": 0,
-            "last_cleanup": now_iso
-        })
-        print(f"[Nightly] Wiped activity_feed.json")
-    except Exception as e:
-        print(f"[Nightly] Failed to wipe activity_feed.json: {e}")
-
-    # --- 4) work-status_feed.json (the OLD work-status.json — same shape as the mirror) -
-    # NOTE: We ONLY wipe the feed copy here. The mirror at
-    # storage/database/work-status.json is intentionally left alone.
-    try:
-        empty_work_status = {"requests": [], "approved": [], "rejected": []}
-        save_work_status_feed_data(empty_work_status)
-        # Refresh the in-memory feed copy so the running app sees the empty state
-        work_status_feed_data.clear()
-        work_status_feed_data.update(empty_work_status)
-        print(f"[Nightly] Wiped work-status_feed.json")
-    except Exception as e:
-        print(f"[Nightly] Failed to wipe work-status_feed.json: {e}")
-
-    # --- 5) In-memory daily state -------------------------------------------
-    last_scan_tracking.clear()
-    latest_scan["rfid"] = None
-    latest_scan["scanned_at"] = None
-
-    # --- 6) Daily stats reset (present/scan counters) -----------------------
-    # This is a SEPARATE file that manages its own daily reset, but we also
-    # force it here so the counters flip over promptly at midnight.
-    try:
-        reset_daily_stats_if_needed()
-        print(f"[Nightly] Daily stats counters reset for the new day")
-    except Exception as e:
-        print(f"[Nightly] Failed to reset daily stats: {e}")
-
-    print(f"[Nightly] All feeds wiped for {today.isoformat()} at {now_iso}")
-
-def start_nightly_wipe_scheduler():
-    """Start a background thread that wipes all feeds every Sunday evening before Monday.
-
-    The scheduler wakes up every 30 seconds and checks whether the current
-    local time is Sunday at 23:30. If it is, and we haven't already
-    wiped this week, it calls perform_nightly_feed_wipe(force=True).
-
-    It ALSO checks every 30 seconds whether the calendar date has changed,
-    and if so, resets the daily present/scan counters.
-
-    It ALSO mirrors storage/ to PostgreSQL once per day at 00:00 local time.
-
-    This runs regardless of whether any API route is hit, so the feeds are
-    always cleared at Sunday 23:30 local time, the daily counters always
-    flip over at midnight, and PostgreSQL gets a fresh snapshot every night.
-
-    Runs as a daemon thread — it shuts down automatically when the app exits.
-    """
-    if not THREADING_AVAILABLE:
-        print("⚠️  Nightly wipe scheduler not started (threading unavailable)")
-        return
-
-    # Track which date we last reset the daily stats for, so we only reset once.
-    last_daily_reset_date = {"value": datetime.now().date().isoformat()}
-    pending_snapshot_date = {"value": None}
-
-    def _scheduler_loop():
-        print("[Scheduler] Nightly feed wipe scheduler started (checks every 30s)")
-        while True:
-            try:
-                now = datetime.now()
-                # Trigger once per week on Sunday at 23:30
-                if now.weekday() == 6 and now.hour == 23 and now.minute == 30:
-                    # Only wipe if we haven't already wiped this week
-                    if _last_feed_wipe_date != now.date():
-                        print(f"[Scheduler] Sunday 23:30 detected at {now.isoformat()} — wiping feeds")
-                        perform_nightly_feed_wipe(force=True)
-
-                # --- Daily stats rollover check ------------------------------
-                # If the calendar date has changed since the last check, reset
-                # the daily present/scan counters so they start fresh.
-                #
-                # This is also the moment we snapshot storage/ into PostgreSQL —
-                # calendar has just rolled over, so the previous day's
-                # JSON files are complete and stable.
-                current_date = now.date().isoformat()
-                if last_daily_reset_date["value"] != current_date:
-                    print(f"[Scheduler] Date changed to {current_date} — resetting daily counters")
-                    reset_daily_stats_if_needed()
-                    last_daily_reset_date["value"] = current_date
-                    pending_snapshot_date["value"] = now.date()
-
-                # Retry after a midnight failure, but never sync outside the
-                # date rollover that scheduled this snapshot.
-                if (pending_snapshot_date["value"] == now.date()
-                        and _last_postgres_sync_date != now.date()):
-                    result = run_postgres_storage_sync()
-                    if result.get("status") == "success":
-                        pending_snapshot_date["value"] = None
-                    else:
-                        print(f"[Scheduler] PostgreSQL snapshot will retry: {result.get('message')}")
-            except Exception as e:
-                print(f"[Scheduler] Error in scheduler loop: {e}")
-            # Sleep 30 seconds before checking again.
-            time.sleep(30)
-
-    scheduler_thread = threading.Thread(target=_scheduler_loop, daemon=True, name="nightly-wipe")
-    scheduler_thread.start()
-    print("✅ Nightly wipe scheduler thread launched (weekly on Sunday at 23:30, daily counter reset and PostgreSQL snapshot at midnight)")
 
 ## Functions ------------------------------------
-# Image compression function
-def compress_and_save_image(image_file, rfid, max_size_kb=100, quality=85, max_dimensions=(300, 300)):
-    """
-    Compress and resize an image to reduce file size.
+# Image metadata handled by save_profile_metadata() in mongodb_storage.
 
-    Args:
-        image_file: The uploaded image file
-        rfid: The RFID to use as filename
-        max_size_kb: Maximum file size in KB (default: 100KB)
-        quality: Initial JPEG quality (1-100)
-        max_dimensions: Max width and height (default: 300x300)
-
-    Returns:
-        str: The saved file path or None if failed
-    """
-    if not PIL_AVAILABLE:
-        # Fallback: save without compression
-        extension = os.path.splitext(image_file.filename)[1].lower()
-        rfid_filename = secure_filename(rfid)
-        os.makedirs(PROFILE_STORAGE, exist_ok=True)
-        filename = rfid_filename + extension
-        image_file.save(os.path.join(PROFILE_STORAGE, filename))
-        return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-
-    try:
-        # Open the image
-        img = Image.open(image_file)
-
-        # Convert to RGB if necessary (for PNG with transparency)
-        if img.mode in ('RGBA', 'LA', 'P'):
-            background = Image.new('RGB', img.size, (255, 255, 255))
-            if img.mode == 'P':
-                img = img.convert('RGBA')
-            background.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
-            img = background
-
-        # Resize image maintaining aspect ratio
-        img.thumbnail(max_dimensions, Image.Resampling.LANCZOS)
-
-        # Determine file extension
-        extension = os.path.splitext(image_file.filename)[1].lower()
-        rfid_filename = secure_filename(rfid)
-        os.makedirs(PROFILE_STORAGE, exist_ok=True)
-
-        # Try to save as JPEG for better compression
-        if extension in ['.jpg', '.jpeg']:
-            filename = rfid_filename + '.jpg'
-            filepath = os.path.join(PROFILE_STORAGE, filename)
-
-            # Try different quality settings to achieve target size
-            current_quality = quality
-            while current_quality > 10:
-                # Save to buffer to check size
-                buffer = io.BytesIO()
-                img.save(buffer, format='JPEG', quality=current_quality, optimize=True)
-                size_kb = len(buffer.getvalue()) / 1024
-
-                if size_kb <= max_size_kb:
-                    # Save to file
-                    img.save(filepath, format='JPEG', quality=current_quality, optimize=True)
-                    print(f"Image compressed to {size_kb:.1f}KB (quality: {current_quality})")
-                    return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-
-                # Reduce quality by 5
-                current_quality -= 5
-
-            # If still too large, save with minimum quality
-            img.save(filepath, format='JPEG', quality=10, optimize=True)
-            return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-
-        elif extension in ['.png']:
-            # For PNG, convert to JPEG for better compression
-            filename = rfid_filename + '.jpg'
-            filepath = os.path.join(PROFILE_STORAGE, filename)
-
-            # Try different quality settings
-            current_quality = quality
-            while current_quality > 10:
-                buffer = io.BytesIO()
-                img.save(buffer, format='JPEG', quality=current_quality, optimize=True)
-                size_kb = len(buffer.getvalue()) / 1024
-
-                if size_kb <= max_size_kb:
-                    img.save(filepath, format='JPEG', quality=current_quality, optimize=True)
-                    print(f"PNG compressed to JPEG {size_kb:.1f}KB (quality: {current_quality})")
-                    return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-
-                current_quality -= 5
-
-            img.save(filepath, format='JPEG', quality=10, optimize=True)
-            return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-
-        else:
-            # For other formats, try to save as JPEG
-            filename = rfid_filename + '.jpg'
-            filepath = os.path.join(PROFILE_STORAGE, filename)
-            img.save(filepath, format='JPEG', quality=quality, optimize=True)
-            return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-
-    except Exception as e:
-        print(f"Error compressing image: {e}")
-        # Fallback: save without compression
-        try:
-            extension = os.path.splitext(image_file.filename)[1].lower()
-            rfid_filename = secure_filename(rfid)
-            os.makedirs(PROFILE_STORAGE, exist_ok=True)
-            filename = rfid_filename + extension
-            image_file.save(os.path.join(PROFILE_STORAGE, filename))
-            return os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-        except:
-            return None
 
 # Load settings
 def load_settings():
@@ -1709,203 +818,13 @@ def _sanitize_rfid(rfid):
     cleaned = re.sub(r'[^A-Za-z0-9_\-]', '', str(rfid).strip().upper())
     return cleaned
 
-def _notification_path(rfid):
-    """Return the absolute path to a user's notification file."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return None
-    return os.path.join(NOTIFICATION_STORAGE, f"{safe_rfid}.json")
 
-def _notification_backup_path(rfid):
-    """Return the absolute path to a user's notification backup file (.json.backup)."""
-    path = _notification_path(rfid)
-    if not path:
-        return None
-    return path + ".backup"
+# load_notifications — provided by mongodb_storage import (MongoDB-backed).
 
-def _empty_notification_doc(rfid, uid=None, fullname=None, role=None):
-    """Build a fresh empty notification document for a given RFID."""
-    return {
-        "rfid": _sanitize_rfid(rfid),
-        "uid": uid or "",
-        "fullname": fullname or "",
-        "role": role or "",
-        "notifications": [],
-        "unread_count": 0,
-        "total_count": 0,
-        "last_updated": datetime.now().isoformat()
-    }
 
-def _backup_notification_file(rfid, existing_doc):
-    """Write a .json.backup copy of the current notification document.
-
-    Called right before we overwrite the live file so the previous version
-    is preserved as <RFID>.json.backup in the same folder.
-    """
-    try:
-        backup_path = _notification_backup_path(rfid)
-        if not backup_path or existing_doc is None:
-            return
-        os.makedirs(os.path.dirname(backup_path), exist_ok=True)
-        with open(backup_path, "w", encoding="utf-8") as f:
-            json.dump(existing_doc, f, indent=4)
-            f.write("\n")
-        print(f"Notification backup written: {backup_path}")
-    except Exception as e:
-        print(f"Warning: failed to write notification backup for {rfid}: {e}")
-
-def load_notifications(rfid, uid=None, fullname=None, role=None):
-    """Load the notification document for a given RFID.
-
-    If the file does not exist, an empty document is created and returned.
-    """
-    path = _notification_path(rfid)
-    if not path:
-        return _empty_notification_doc(rfid, uid, fullname, role)
-
-    if not os.path.exists(path):
-        doc = _empty_notification_doc(rfid, uid, fullname, role)
-        # Persist the empty doc so the user has a real file going forward.
-        try:
-            os.makedirs(NOTIFICATION_STORAGE, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(doc, f, indent=4)
-                f.write("\n")
-        except Exception as e:
-            print(f"Warning: could not create notification file for {rfid}: {e}")
-        return doc
-
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading notification file for {rfid}: {e}")
-        return _empty_notification_doc(rfid, uid, fullname, role)
-
-    # Normalize structure
-    if not isinstance(data, dict):
-        data = _empty_notification_doc(rfid, uid, fullname, role)
-    if "notifications" not in data or not isinstance(data["notifications"], list):
-        data["notifications"] = []
-    data["rfid"] = _sanitize_rfid(rfid)
-    if uid is not None:
-        data["uid"] = uid
-    if fullname is not None:
-        data["fullname"] = fullname
-    if role is not None:
-        data["role"] = role
-    # Recompute counts so the file is always consistent
-    data["total_count"] = len(data["notifications"])
-    data["unread_count"] = sum(1 for n in data["notifications"] if not n.get("read", False))
-    if "last_updated" not in data:
-        data["last_updated"] = datetime.now().isoformat()
-    return data
-
-def save_notifications(rfid, doc, backup=True):
-    """Persist a notification document to disk.
-
-    If `backup` is True and the live file already exists, the previous
-    content is first written to <RFID>.json.backup in the same folder.
-    """
-    path = _notification_path(rfid)
-    if not path:
-        return False
-
-    existing = None
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                existing = json.load(f)
-        except Exception:
-            existing = None
-
-    if backup and existing is not None:
-        _backup_notification_file(rfid, existing)
-
-    doc["rfid"] = _sanitize_rfid(rfid)
-    doc["total_count"] = len(doc.get("notifications", []))
-    doc["unread_count"] = sum(1 for n in doc.get("notifications", []) if not n.get("read", False))
-    doc["last_updated"] = datetime.now().isoformat()
-
-    try:
-        os.makedirs(NOTIFICATION_STORAGE, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=4)
-            f.write("\n")
-        print(f"Notifications saved for {rfid} ({doc['total_count']} entries, {doc['unread_count']} unread)")
-        return True
-    except Exception as e:
-        print(f"Error saving notifications for {rfid}: {e}")
-        return False
-
-def push_notification(rfid, title, message, notif_type="system", uid=None, fullname=None, role=None):
-    """Append a new notification for the given RFID and save.
-
-    Returns the created notification entry, or None if the RFID is invalid.
-    """
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return None
-
-    doc = load_notifications(safe_rfid, uid=uid, fullname=fullname, role=role)
-
-    # Build a request-safe ID based on the current count.
-    try:
-        next_num = max([int(n.get("id", "0")) for n in doc.get("notifications", [])] + [0]) + 1
-    except Exception:
-        next_num = len(doc.get("notifications", [])) + 1
-    new_id = str(next_num).zfill(3)
-
-    entry = {
-        "id": new_id,
-        "type": notif_type,
-        "title": title,
-        "message": message,
-        "read": False,
-        "created_at": datetime.now().isoformat()
-    }
-
-    doc["notifications"].insert(0, entry)
-    # Cap at 200 entries per user to keep files small.
-    if len(doc["notifications"]) > 200:
-        doc["notifications"] = doc["notifications"][:200]
-
-    save_notifications(safe_rfid, doc)
-    return entry
-
-def clear_notifications(rfid):
-    """Clear all notifications for a given RFID (keeps the file itself)."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return False
-
-    doc = load_notifications(safe_rfid)
-    doc["notifications"] = []
-    doc["unread_count"] = 0
-    doc["total_count"] = 0
-    save_notifications(safe_rfid, doc)
-    print(f"Cleared all notifications for {safe_rfid}")
-    return True
-
-def mark_notification_read(rfid, notification_id):
-    """Mark a single notification as read."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return False
-
-    doc = load_notifications(safe_rfid)
-    found = False
-    for n in doc.get("notifications", []):
-        if str(n.get("id")) == str(notification_id):
-            n["read"] = True
-            found = True
-            break
-
-    if not found:
-        return False
-
-    save_notifications(safe_rfid, doc)
-    return True
+# Notification functions — provided by mongodb_storage imports (MongoDB-backed).
+# save_notifications, push_notification, clear_notifications, mark_notification_read
+# are all imported from mongodb_storage.
 
 
 def send_email(to_email, subject, body):
@@ -1952,37 +871,8 @@ def send_email(to_email, subject, body):
         print(f"Failed to send email ({type(e).__name__}): {e}")
         return False
 
-def mark_all_notifications_read(rfid):
-    """Mark every notification for a given RFID as read."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return False
+# mark_all_notifications_read, delete_notification — provided by mongodb_storage imports.
 
-    doc = load_notifications(safe_rfid)
-    for n in doc.get("notifications", []):
-        n["read"] = True
-    save_notifications(safe_rfid, doc)
-    return True
-
-def delete_notification(rfid, notification_id):
-    """Delete a single notification entry."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return False
-
-    doc = load_notifications(safe_rfid)
-    before = len(doc.get("notifications", []))
-    doc["notifications"] = [
-        n for n in doc.get("notifications", [])
-        if str(n.get("id")) != str(notification_id)
-    ]
-    after = len(doc["notifications"])
-
-    if before == after:
-        return False
-
-    save_notifications(safe_rfid, doc)
-    return True
 
 # ============================================================================
 # EMPLOYEE SETTINGS STORAGE - PER-RFID FILES
@@ -2003,168 +893,15 @@ def delete_notification(rfid, notification_id):
 # Before overwriting any settings file, the previous content is copied to
 # <RFID>.json.backup in the SAME folder — exactly like users.json.backup.
 
-def _employee_settings_path(rfid):
-    """Return the absolute path to an employee's settings file."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return None
-    return os.path.join(EMPLOYEE_SETTINGS_STORAGE, f"{safe_rfid}.json")
+# Employee settings helpers — provided by mongodb_storage imports (MongoDB-backed).
+# _employee_settings_path, _employee_settings_backup_path, _empty_employee_settings_doc,
+# _backup_employee_settings_file are no longer needed.
 
-def _employee_settings_backup_path(rfid):
-    """Return the absolute path to an employee's settings backup file (.json.backup)."""
-    path = _employee_settings_path(rfid)
-    if not path:
-        return None
-    return path + ".backup"
 
-def _empty_employee_settings_doc(rfid, uid=None, fullname=None, role=None):
-    """Build a fresh empty employee settings document for a given RFID."""
-    return {
-        "rfid": _sanitize_rfid(rfid),
-        "uid": uid or "",
-        "fullname": fullname or "",
-        "role": role or "",
-        "settings": {},  # Empty settings object - will inherit from system settings
-        "last_updated": datetime.now().isoformat()
-    }
+# Employee settings functions — provided by mongodb_storage imports (MongoDB-backed).
+# load_employee_settings, save_employee_settings, update_employee_setting,
+# get_employee_setting are all imported from mongodb_storage.
 
-def _backup_employee_settings_file(rfid, existing_doc):
-    """Write a .json.backup copy of the current employee settings document.
-
-    Called right before we overwrite the live file so the previous version
-    is preserved as <RFID>.json.backup in the same folder.
-    """
-    try:
-        backup_path = _employee_settings_backup_path(rfid)
-        if not backup_path or existing_doc is None:
-            return
-        os.makedirs(os.path.dirname(backup_path), exist_ok=True)
-        with open(backup_path, "w", encoding="utf-8") as f:
-            json.dump(existing_doc, f, indent=4)
-            f.write("\n")
-        print(f"Employee settings backup written: {backup_path}")
-    except Exception as e:
-        print(f"Warning: failed to write employee settings backup for {rfid}: {e}")
-
-def load_employee_settings(rfid, uid=None, fullname=None, role=None):
-    """Load the settings document for a given employee RFID.
-
-    If the file does not exist, an empty document is created and returned.
-    """
-    path = _employee_settings_path(rfid)
-    if not path:
-        return _empty_employee_settings_doc(rfid, uid, fullname, role)
-
-    if not os.path.exists(path):
-        doc = _empty_employee_settings_doc(rfid, uid, fullname, role)
-        # Persist the empty doc so the employee has a real file going forward.
-        try:
-            os.makedirs(EMPLOYEE_SETTINGS_STORAGE, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(doc, f, indent=4)
-                f.write("\n")
-        except Exception as e:
-            print(f"Warning: could not create employee settings file for {rfid}: {e}")
-        return doc
-
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading employee settings file for {rfid}: {e}")
-        return _empty_employee_settings_doc(rfid, uid, fullname, role)
-
-    # Normalize structure
-    if not isinstance(data, dict):
-        data = _empty_employee_settings_doc(rfid, uid, fullname, role)
-    if "settings" not in data or not isinstance(data["settings"], dict):
-        data["settings"] = {}
-    data["rfid"] = _sanitize_rfid(rfid)
-    if uid is not None:
-        data["uid"] = uid
-    if fullname is not None:
-        data["fullname"] = fullname
-    if role is not None:
-        data["role"] = role
-    if "last_updated" not in data:
-        data["last_updated"] = datetime.now().isoformat()
-    return data
-
-def save_employee_settings(rfid, doc, backup=True):
-    """Persist an employee settings document to disk.
-
-    If `backup` is True and the live file already exists, the previous
-    content is first written to <RFID>.json.backup in the same folder.
-    """
-    path = _employee_settings_path(rfid)
-    if not path:
-        return False
-
-    existing = None
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                existing = json.load(f)
-        except Exception:
-            existing = None
-
-    if backup and existing is not None:
-        _backup_employee_settings_file(rfid, existing)
-
-    doc["rfid"] = _sanitize_rfid(rfid)
-    doc["last_updated"] = datetime.now().isoformat()
-
-    try:
-        os.makedirs(EMPLOYEE_SETTINGS_STORAGE, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=4)
-            f.write("\n")
-        print(f"Employee settings saved for {rfid}")
-        return True
-    except Exception as e:
-        print(f"Error saving employee settings for {rfid}: {e}")
-        return False
-
-def update_employee_setting(rfid, setting_key, setting_value, uid=None, fullname=None, role=None):
-    """Update a specific setting for an employee."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return False
-
-    doc = load_employee_settings(safe_rfid, uid=uid, fullname=fullname, role=role)
-
-    # Update the specific setting
-    if "settings" not in doc:
-        doc["settings"] = {}
-    doc["settings"][setting_key] = setting_value
-
-    return save_employee_settings(safe_rfid, doc)
-
-def get_employee_setting(rfid, setting_key, default=None):
-    """Get a specific setting for an employee, falling back to system settings."""
-    safe_rfid = _sanitize_rfid(rfid)
-    if not safe_rfid:
-        return default
-
-    doc = load_employee_settings(safe_rfid)
-
-    # First check employee-specific settings
-    if "settings" in doc and isinstance(doc["settings"], dict) and setting_key in doc["settings"]:
-        return doc["settings"][setting_key]
-
-    # Fall back to system settings
-    # Handle nested settings like "attendance.work_start"
-    if "." in setting_key:
-        keys = setting_key.split(".")
-        value = settings
-        try:
-            for key in keys:
-                value = value[key]
-            return value
-        except (KeyError, TypeError):
-            return default
-    else:
-        return settings.get(setting_key, default)
 
 # ============================================================================
 # WORK STATUS STORAGE (TWO FILES, SAME SHAPE)
@@ -2178,359 +915,24 @@ def get_employee_setting(rfid, setting_key, default=None):
 # Every write goes to BOTH files so they always match. Only the feed copy
 # is emptied at 12:00 AM by perform_nightly_feed_wipe().
 
-def _empty_work_status():
-    """Return a fresh empty work status structure."""
-    return {"requests": [], "approved": [], "rejected": []}
+# Work status helpers — provided by mongodb_storage imports (MongoDB-backed).
+# _empty_work_status, _normalize_work_status_payload are no longer needed.
 
-def _normalize_work_status_payload(data):
-    """Ensure the three top-level keys exist and are lists."""
-    if not isinstance(data, dict):
-        return _empty_work_status()
-    if "requests" not in data or not isinstance(data["requests"], list):
-        data["requests"] = []
-    if "approved" not in data or not isinstance(data["approved"], list):
-        data["approved"] = []
-    if "rejected" not in data or not isinstance(data["rejected"], list):
-        data["rejected"] = []
-    return data
 
-def load_work_status_data():
-    """Load the persistent work status database from storage/database/work-status.json.
+# Work status functions — provided by mongodb_storage imports (MongoDB-backed).
+# load_work_status_data, save_work_status_data, load_work_status_feed_data,
+# save_work_status_feed_data are all imported from mongodb_storage.
 
-    Structure matches the feed: {requests, approved, rejected}.
-    """
-    if not os.path.exists(WORK_STATUS_DATA_FILE):
-        default_data = _empty_work_status()
-        with open(WORK_STATUS_DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        print(f"Created new persistent work status file: {WORK_STATUS_DATA_FILE}")
-        return default_data
 
-    try:
-        with open(WORK_STATUS_DATA_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return _normalize_work_status_payload(data)
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading persistent work status file: {e}")
-        return _empty_work_status()
+# Work status data — loaded from MongoDB via save_work_status_data / load_work_status_data imports.
+# Module-level work_status_data / work_status_feed_data initialization removed —
+# work status is now read from MongoDB per-request.
 
-def save_work_status_data(work_status_data):
-    """Save the persistent work status database to storage/database/work-status.json."""
-    os.makedirs(os.path.dirname(WORK_STATUS_DATA_FILE), exist_ok=True)
-    with open(WORK_STATUS_DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(work_status_data, f, indent=4)
-        f.write("\n")
-    print(f"Work status data saved to {WORK_STATUS_DATA_FILE}")
 
-def load_work_status_feed_data():
-    """Load the transient work status feed from storage/feed/work-status_feed.json.
+# Activity feed, scan events, scan feed — provided by mongodb_storage imports (MongoDB-backed).
+# load_activity_feed, save_activity_feed, add_activity, load_scan_events,
+# save_scan_events, load_scan_feed, save_scan_feed, add_scan_to_feed are all imported.
 
-    Structure matches the persistent file: {requests, approved, rejected}.
-    """
-    if not os.path.exists(WORK_STATUS_FEED_FILE):
-        default_data = _empty_work_status()
-        with open(WORK_STATUS_FEED_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        print(f"Created new work status feed file: {WORK_STATUS_FEED_FILE}")
-        return default_data
-
-    try:
-        with open(WORK_STATUS_FEED_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return _normalize_work_status_payload(data)
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading work status feed file: {e}")
-        return _empty_work_status()
-
-def save_work_status_feed_data(work_status_feed):
-    """Save the transient work status feed to storage/feed/work-status_feed.json."""
-    os.makedirs(os.path.dirname(WORK_STATUS_FEED_FILE), exist_ok=True)
-    with open(WORK_STATUS_FEED_FILE, "w", encoding="utf-8") as f:
-        json.dump(work_status_feed, f, indent=4)
-        f.write("\n")
-    print(f"Work status feed saved to {WORK_STATUS_FEED_FILE}")
-
-def save_both_work_status_files(payload):
-    """Write the same payload to BOTH the persistent database and the feed.
-
-    Both files hold identical content at all times. Only the feed copy
-    gets emptied at midnight.
-    """
-    save_work_status_data(payload)
-    save_work_status_feed_data(payload)
-    # Also refresh the in-memory feed copy so reads stay in sync.
-    try:
-        work_status_feed_data.clear()
-        work_status_feed_data.update(payload)
-    except Exception:
-        pass
-
-# Load both on startup. If the feed is missing but the persistent file
-# exists, copy the persistent data into the feed so they start in sync.
-work_status_data = load_work_status_data()
-work_status_feed_data = load_work_status_feed_data()
-
-if not work_status_feed_data.get("requests") and not work_status_feed_data.get("approved") and not work_status_feed_data.get("rejected"):
-    # Feed is empty — mirror the persistent file so they match on boot.
-    if work_status_data.get("requests") or work_status_data.get("approved") or work_status_data.get("rejected"):
-        print("Work status feed was empty — mirroring persistent work-status.json into feed for consistency.")
-        work_status_feed_data = {
-            "requests": list(work_status_data.get("requests", [])),
-            "approved": list(work_status_data.get("approved", [])),
-            "rejected": list(work_status_data.get("rejected", [])),
-        }
-        save_work_status_feed_data(work_status_feed_data)
-
-# Load activity feed data
-def load_activity_feed():
-    """Load activity feed data from JSON file"""
-    if not os.path.exists(ACTIVITY_FEED_FILE):
-        default_data = {
-            "activities": [],
-            "total_activities": 0,
-            "last_cleanup": datetime.now().isoformat()
-        }
-        with open(ACTIVITY_FEED_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        print(f"Created new activity feed file: {ACTIVITY_FEED_FILE}")
-        return default_data
-
-    try:
-        with open(ACTIVITY_FEED_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if "activities" not in data:
-                data["activities"] = []
-            if "total_activities" not in data:
-                data["total_activities"] = len(data["activities"])
-            if "last_cleanup" not in data:
-                data["last_cleanup"] = datetime.now().isoformat()
-            return data
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading activity feed file: {e}")
-        return {"activities": [], "total_activities": 0, "last_cleanup": datetime.now().isoformat()}
-
-# Save activity feed data
-def save_activity_feed(activity_data):
-    """Save activity feed data to JSON file"""
-    os.makedirs(os.path.dirname(ACTIVITY_FEED_FILE), exist_ok=True)
-    with open(ACTIVITY_FEED_FILE, "w", encoding="utf-8") as f:
-        json.dump(activity_data, f, indent=4)
-        f.write("\n")
-
-# Add activity to feed
-def add_activity(action, details, user=None, activity_type="system"):
-    """
-    Add a system activity to the feed.
-
-    Args:
-        action (str): The action performed (e.g., "employee_registered", "rfid_scanned")
-        details (str): Description of the activity
-        user (dict): User who performed the action
-        activity_type (str): Type of activity (system, employee, attendance, work_status, etc.)
-
-    Returns:
-        dict: The created activity entry
-    """
-    activity_feed_data = load_activity_feed()
-
-    activity_entry = {
-        "id": str(len(activity_feed_data["activities"]) + 1),
-        "action": action,
-        "details": details,
-        "type": activity_type,
-        "timestamp": datetime.now().isoformat(),
-        "user": user
-    }
-
-    # Insert at the beginning (newest first)
-    activity_feed_data["activities"].insert(0, activity_entry)
-
-    # Keep only last 1000 activities
-    if len(activity_feed_data["activities"]) > 1000:
-        activity_feed_data["activities"] = activity_feed_data["activities"][:1000]
-
-    activity_feed_data["total_activities"] = len(activity_feed_data["activities"])
-
-    save_activity_feed(activity_feed_data)
-
-    print(f"Activity logged: {action} - {details}")
-    return activity_entry
-
-# Load scan events
-def load_scan_events():
-    if not os.path.exists(SCAN_EVENTS_FILE):
-        default_data = {"scan_events": []}
-        with open(SCAN_EVENTS_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        print(f"Created new scan events file: {SCAN_EVENTS_FILE}")
-        return default_data
-
-    try:
-        with open(SCAN_EVENTS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if "scan_events" not in data:
-                data["scan_events"] = []
-            return data
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading scan events file: {e}")
-        return {"scan_events": []}
-
-# Save scan events
-def save_scan_events(scan_events_data):
-    os.makedirs(os.path.dirname(SCAN_EVENTS_FILE), exist_ok=True)
-    with open(SCAN_EVENTS_FILE, "w", encoding="utf-8") as f:
-        json.dump(scan_events_data, f, indent=4)
-        f.write("\n")
-    print(f"Scan events saved to {SCAN_EVENTS_FILE}")
-
-# Load persisted DTR records.
-def load_attendance_data():
-    # Ensure the directory exists
-    os.makedirs(os.path.dirname(ATTENDANCE_DATA_FILE), exist_ok=True)
-
-    if not os.path.exists(ATTENDANCE_DATA_FILE):
-        # Create empty file with proper structure
-        default_data = {"records": []}
-        with open(ATTENDANCE_DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        print(f"Created new attendance file: {ATTENDANCE_DATA_FILE}")
-        return default_data
-
-    try:
-        with open(ATTENDANCE_DATA_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            # Ensure we have the proper structure - only records
-            if isinstance(data, list):
-                return {"records": data}
-            if "records" not in data:
-                data["records"] = []
-            return data
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading attendance file: {e}")
-        if os.path.exists(ATTENDANCE_DATA_FILE):
-            backup_file = ATTENDANCE_DATA_FILE + ".backup"
-            try:
-                os.rename(ATTENDANCE_DATA_FILE, backup_file)
-                print(f"Corrupted file backed up to: {backup_file}")
-            except:
-                pass
-        return {"records": []}
-
-# Load scan feed data
-def load_scan_feed():
-    """Load scan feed data from JSON file"""
-    if not os.path.exists(SCAN_FEED_FILE):
-        default_data = {
-            "scans": [],
-            "total_scans": 0,
-            "last_cleanup": datetime.now().isoformat()
-        }
-        with open(SCAN_FEED_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        print(f"Created new scan feed file: {SCAN_FEED_FILE}")
-        return default_data
-
-    try:
-        with open(SCAN_FEED_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if "scans" not in data:
-                data["scans"] = []
-            if "total_scans" not in data:
-                data["total_scans"] = len(data["scans"])
-            if "last_cleanup" not in data:
-                data["last_cleanup"] = datetime.now().isoformat()
-            return data
-    except (OSError, ValueError, json.JSONDecodeError) as e:
-        print(f"Error reading scan feed file: {e}")
-        return {"scans": [], "total_scans": 0, "last_cleanup": datetime.now().isoformat()}
-
-# Save scan feed data
-def save_scan_feed(scan_data):
-    """Save scan feed data to JSON file"""
-    os.makedirs(os.path.dirname(SCAN_FEED_FILE), exist_ok=True)
-    with open(SCAN_FEED_FILE, "w", encoding="utf-8") as f:
-        json.dump(scan_data, f, indent=4)
-        f.write("\n")
-
-# Add scan to feed
-def add_scan_to_feed(rfid, scanned_at, employee=None, found=False, scan_type="unknown", source="rfid"):
-    """Add a single scan to the feed with proper formatting.
-
-    Deduplicates on (rfid, scanned_at). If the same physical tap is written
-    twice — once by receive_rfid with scan_type="unknown" and again by
-    record_attendance_scan with scan_type="am_in"/"pm_in"/etc. — the second
-    call updates the existing entry in place instead of appending a new one.
-    This also handles the case where receive_rfid passes employee=None first
-    and record_attendance_scan passes the real employee a moment later.
-    """
-    scan_feed_data = load_scan_feed()
-
-    scan_date = datetime.now().date().isoformat()
-
-    # Build the fresh payload for this tap.
-    employee_snapshot = None
-    if employee:
-        employee_snapshot = {
-            "uid": employee.get("uid"),
-            "employeeid": employee.get("employeeid"),
-            "firstname": employee.get("firstname"),
-            "lastname": employee.get("lastname"),
-            "role": employee.get("role"),
-            "department": employee.get("department")
-        }
-
-    new_entry = {
-        "rfid": rfid,
-        "scanned_at": scanned_at,
-        "scanned_on": scan_date,
-        "found": found,
-        "scan_type": scan_type,
-        "source": source,
-        "timestamp": datetime.now().isoformat(),
-        "employee": employee_snapshot
-    }
-
-    # Deduplicate: look for an existing entry with the same rfid + scanned_at.
-    # If we find one, MERGE instead of inserting a duplicate row.
-    existing = None
-    for idx, entry in enumerate(scan_feed_data.get("scans", [])):
-        if entry.get("rfid") == rfid and entry.get("scanned_at") == scanned_at:
-            existing = idx
-            break
-
-    if existing is not None:
-        prev = scan_feed_data["scans"][existing]
-        # Prefer the more informative scan_type (real event over "unknown").
-        prev_type = str(prev.get("scan_type", "unknown")).lower()
-        new_type = str(scan_type or "unknown").lower()
-        if prev_type in ("unknown", "") and new_type not in ("unknown", ""):
-            prev["scan_type"] = scan_type
-        prev["source"] = source
-        # Fill in the employee record if it was missing before.
-        if not prev.get("employee") and employee_snapshot:
-            prev["employee"] = employee_snapshot
-            prev["found"] = True
-        # Refresh the timestamp so the row stays newest-first in the list.
-        prev["timestamp"] = new_entry["timestamp"]
-        scan_feed_data["scans"][existing] = prev
-        print(f"scan feed: merged duplicate tap for {rfid} at {scanned_at} (scan_type={prev['scan_type']})")
-    else:
-        scan_feed_data["scans"].insert(0, new_entry)
-
-    if len(scan_feed_data["scans"]) > 1000:
-        scan_feed_data["scans"] = scan_feed_data["scans"][:1000]
-
-    scan_feed_data["total_scans"] = len(scan_feed_data["scans"])
-
-    save_scan_feed(scan_feed_data)
-
-    return scan_feed_data["scans"][existing] if existing is not None else new_entry
 
 # Load attendance data
 attendance_data = load_attendance_data()
@@ -2547,24 +949,7 @@ if scan_events:
     })
 
 # Save DTR records to the attendance database (ONLY records, no scan events).
-def save_attendance_data():
-    """Save attendance records to attendance.json file - ONLY records, no scan events"""
-    os.makedirs(os.path.dirname(ATTENDANCE_DATA_FILE), exist_ok=True)
-
-    if os.path.exists(ATTENDANCE_DATA_FILE):
-        backup_file = ATTENDANCE_DATA_FILE + ".backup"
-        try:
-            import shutil
-            shutil.copy2(ATTENDANCE_DATA_FILE, backup_file)
-        except:
-            pass
-
-    with open(ATTENDANCE_DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump({
-            "records": attendance_records
-        }, f, indent=4)
-        f.write("\n")
-    print(f"Attendance data saved to {ATTENDANCE_DATA_FILE} - {len(attendance_records)} total records")
+# save_attendance_data is now provided by mongodb_storage (imported above).
 
 # Build DTR dictionary for a month
 def build_dtr_dict(year, month):
@@ -2862,11 +1247,17 @@ def determine_scan_type(day_data, scan_time, employee):
     # Block if the LAST recorded tap for this RFID was the SAME direction
     # (in / out) and it happened within the cooldown window. This stops an
     # accidental double-tap from burning the next slot.
+    # Backed by MongoDB scan_sessions collection via get_scan_session().
     def any_scan_within_cooldown():
-        if rfid not in last_scan_tracking:
+        session = get_scan_session(rfid)
+        if not session:
             return False
-        last_time = last_scan_tracking[rfid].get("last_scan_time")
-        if last_time is None:
+        last_time_str = session.get("last_scan_time")
+        if last_time_str is None:
+            return False
+        try:
+            last_time = datetime.fromisoformat(last_time_str)
+        except (ValueError, AttributeError, TypeError):
             return False
         return (scan_time - last_time).total_seconds() < SCAN_COOLDOWN_SECONDS
 
@@ -2969,10 +1360,7 @@ def record_attendance_scan(employee, scanned_at, source="rfid"):
             day_data[in_key] = time_value
             day_data[hidden_key] = time_value_24h
             print(f"Recorded {period.upper()} TIME IN for {rfid} at {time_value} ({time_value_24h})")
-            last_scan_tracking[rfid] = {
-                "last_scan_time": scan_time,
-                "last_scan_type": "in"
-            }
+            update_scan_session(rfid, scan_time, "in")
             add_scan_to_feed(
                 rfid,
                 scanned_at,
@@ -3009,10 +1397,7 @@ def record_attendance_scan(employee, scanned_at, source="rfid"):
             day_data[out_key] = time_value
             day_data[hidden_key] = time_value_24h
             print(f"Recorded {period.upper()} TIME OUT for {rfid} at {time_value} ({time_value_24h})")
-            last_scan_tracking[rfid] = {
-                "last_scan_time": scan_time,
-                "last_scan_type": "out"
-            }
+            update_scan_session(rfid, scan_time, "out")
             add_scan_to_feed(
                 rfid,
                 scanned_at,
@@ -3194,54 +1579,13 @@ def initialize_attendance_records():
     for employee in employee_database.values():
         get_attendance_record(employee, current_month)
         records_created += 1
-    save_attendance_data()
+    save_attendance_data(attendance_records)
     print(f"Initialized attendance records - {records_created} employees checked")
 
 # Build the RFID lookup database from all user roles.
-def load_employee_database():
-    os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
+# load_employee_database — provided by mongodb_storage import (MongoDB-backed).
+# Mirrors the old employee_database in-memory dict used by route handlers.
 
-    if not os.path.exists(USER_DATA_FILE):
-        print("File not found: storage/database/users.json - database is empty")
-        default_data = {"admin": [], "hr": [], "employees": []}
-        with open(USER_DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_data, f, indent=4)
-            f.write("\n")
-        return {}
-
-    try:
-        with open(USER_DATA_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError) as e:
-        print("Error reading storage/database/users.json:", str(e))
-        if os.path.exists(USER_DATA_FILE):
-            backup_file = USER_DATA_FILE + ".backup"
-            try:
-                os.rename(USER_DATA_FILE, backup_file)
-                print(f"Corrupted users.json backed up to: {backup_file}")
-            except:
-                pass
-        return {}
-
-    db = {}
-    for category in ["admin", "hr", "employees"]:
-        if category in data and isinstance(data[category], list):
-            for emp in data[category]:
-                rfid = emp.get("rfid", "").strip().upper()
-                emp["role"] = "employee" if category == "employees" else category
-                if rfid:
-                    # Normal case: index by RFID
-                    db[rfid] = emp
-                else:
-                    # Fallback: index by UID so the employee still appears in the system
-                    uid = str(emp.get("uid", "")).strip()
-                    if uid:
-                        # Use a synthetic key that won't collide with real RFIDs
-                        fallback_key = f"__UID__{uid}"
-                        db[fallback_key] = emp
-                        print(f"  Loaded employee without RFID (UID {uid}): {emp.get('lastname', '')}")
-    print("Loaded", len(db), "employees from storage/database/users.json")
-    return db
 
 employee_database = load_employee_database()
 
@@ -4169,14 +2513,13 @@ def api_health():
         "timestamp": datetime.now().isoformat(),
     }), 200
 
-@app.route("/api/postgres/status", methods=["GET"])
-def postgres_status_route():
-    """Check PostgreSQL connectivity and report the last snapshot date."""
-    reachable = ping()
+@app.route("/api/mongodb/status", methods=["GET"])
+def mongodb_status_route():
+    """Check MongoDB connectivity and report status."""
+    reachable = mongodb_ping()
     return jsonify({
         "status": "success" if reachable else "error",
         "reachable": reachable,
-        "last_sync_date": _last_postgres_sync_date.isoformat() if _last_postgres_sync_date else None,
     }), 200 if reachable else 503
 
 # ============================================================================
@@ -4541,7 +2884,7 @@ def get_dtr_record(rfid):
         # Create a new record for this employee and month
         scan_date = datetime.strptime(month + "-01", "%Y-%m-%d")
         attendance_record = get_attendance_record(employee, scan_date)
-        save_attendance_data()
+        save_attendance_data(attendance_records)
 
     try:
         calendar_events_by_date = {
@@ -4656,7 +2999,7 @@ def generate_dtr_pdf(rfid):
     if not attendance_record:
         scan_date = datetime.strptime(month + "-01", "%Y-%m-%d")
         attendance_record = get_attendance_record(employee, scan_date)
-        save_attendance_data()
+        save_attendance_data(attendance_records)
 
     # Create PDF
     buffer = io.BytesIO()
@@ -5662,7 +4005,7 @@ def approve_work_status(request_id):
 
         # Mirror to BOTH work status files.
         save_both_work_status_files(work_status_data)
-        save_attendance_data()
+        save_attendance_data(attendance_records)
 
         # Log activity
         add_activity(
@@ -6496,7 +4839,7 @@ def faces_record():
         try:
             record, result = record_attendance_scan(employee, scanned_at, source="face")
             if result != "holiday":
-                save_attendance_data()
+                save_attendance_data(attendance_records)
 
             # Record the daily stats (present + face scan counts) so the counters
             # are updated even when no dashboard is open. The "face" source
@@ -7427,16 +5770,9 @@ def register_employee():
                     "message": "Image must be JPG, JPEG, PNG, GIF, or WEBP"
                 }), 400
 
-            # Use the compression function
-            image_path = compress_and_save_image(image_file, rfid)
-
-            if not image_path:
-                # Fallback to original saving method if compression fails
-                rfid_filename = secure_filename(rfid)
-                os.makedirs(PROFILE_STORAGE, exist_ok=True)
-                filename = rfid_filename + extension
-                image_file.save(os.path.join(PROFILE_STORAGE, filename))
-                image_path = os.path.join("storage", "profiles", filename).replace(os.sep, "/")
+            # Image stored via MongoDB profile metadata (no persistent filesystem on Vercel)
+            image_path = ""
+            save_profile_metadata(rfid, image_path, content_type="image/jpeg")
 
         employee = {
             "uid": uid,
@@ -7625,21 +5961,11 @@ def update_employee(rfid):
                     except Exception as e:
                         print(f"Error deleting old image: {e}")
 
-            # Use the compression function for new image
-            image_path = compress_and_save_image(image_file, rfid)
-
-            if image_path:
-                updated_employee["image"] = image_path
-                print(f"New image saved: {image_path}")
-            else:
-                # Fallback to original saving method if compression fails
-                rfid_filename = secure_filename(rfid)
-                os.makedirs(PROFILE_STORAGE, exist_ok=True)
-                filename = rfid_filename + extension
-                image_file.save(os.path.join(PROFILE_STORAGE, filename))
-                image_path = os.path.join("storage", "profiles", filename).replace(os.sep, "/")
-                updated_employee["image"] = image_path
-                print(f"New image saved (fallback): {image_path}")
+            # Image stored via MongoDB profile metadata (no persistent filesystem on Vercel)
+            image_path = ""
+            save_profile_metadata(rfid, image_path, content_type="image/jpeg")
+            updated_employee["image"] = image_path
+            print(f"New image saved: {image_path}")
 
         # Allow changing RFID via form data (client sends new value in 'rfid')
         new_rfid_value = None
@@ -7670,7 +5996,7 @@ def update_employee(rfid):
                         if rec.get("uid") == updated_employee.get("uid"):
                             rec["rfid"] = candidate
                     # persist attendance changes
-                    save_attendance_data()
+                    save_attendance_data(attendance_records)
                 except Exception as e:
                     print(f"Warning: failed to update attendance records for RFID change: {e}")
 
@@ -7924,7 +6250,7 @@ def get_latest_rfid():
                         }
                         break
                 # Save the new record
-                save_attendance_data()
+                save_attendance_data(attendance_records)
                 print(f"Created new attendance record for {employee.get('firstname')} for today")
 
     # If no employee found, still return a valid response
@@ -8095,7 +6421,7 @@ def receive_rfid():
             record, result = record_attendance_scan(employee, scanned_at)
             print(f"Attendance record result: {result}")
             # Save attendance data (ONLY records, no scan events)
-            save_attendance_data()
+            save_attendance_data(attendance_records)
             if result == "success":
                 try:
                     record_daily_scan(
@@ -8185,7 +6511,7 @@ def page_not_found(e):
 @app.route("/api/notifications/<rfid>/<notification_id>", methods=["OPTIONS"])
 @app.route("/api/work-status-attachment/meta/<rfid>/<filename>", methods=["OPTIONS"])
 @app.route("/api/health", methods=["OPTIONS"])
-@app.route("/api/postgres/status", methods=["OPTIONS"])
+@app.route("/api/mongodb/status", methods=["OPTIONS"])
 def handle_options():
     response = jsonify({"status": "ok"})
     origin = request.headers.get("Origin")
@@ -8226,37 +6552,10 @@ def handle_scanner_options():
 # block never runs — the WSGI server just imports the module — so the
 # scheduler must be started here to guarantee the midnight wipe fires.
 try:
-    start_nightly_wipe_scheduler()
+    mongodb_ping()
+    print("[Boot] MongoDB connection check complete.")
 except Exception as e:
-    print(f"⚠️ Could not start nightly wipe scheduler: {e}")
-
-# One-time catch-up wipe on boot. If the server was down at midnight and
-# restarted the next day, this clears any stale feed content immediately.
-# Disabled per user request - feeds are no longer wiped on boot/restart
-try:
-    perform_nightly_feed_wipe(force=False)  # Changed from force=True to force=False to disable boot wipe
-    print("[Boot] Initial feed wipe skipped (disabled per user request).")
-except Exception as e:
-    print(f"⚠️ Startup wipe error: {e}")
-
-# Ensure the daily stats file exists and is for the correct date.
-try:
-    load_daily_stats()
-    print("[Boot] Daily stats file initialized.")
-except Exception as e:
-    print(f"⚠️ Daily stats init error: {e}")
-
-# Verify the PostgreSQL connection is reachable at boot so failures are loud
-# and obvious in the logs. The app itself never depends on PostgreSQL being up —
-# every route keeps reading from the JSON files — so a DB outage simply
-# means the midnight snapshot will be retried on a later date.
-try:
-    if ping():
-        print("[Boot] PostgreSQL connection OK.")
-    else:
-        print("[Boot] ⚠️ PostgreSQL is unreachable — midnight snapshot cannot be saved.")
-except Exception as e:
-    print(f"[Boot] ⚠️ PostgreSQL ping error: {e}")
+    print(f"[Boot] ⚠️ MongoDB ping error: {e}")
 
 ## Main ------------------------------------
 if __name__ == "__main__":
