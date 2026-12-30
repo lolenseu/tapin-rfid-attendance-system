@@ -19,7 +19,7 @@ from flask_cors import CORS
 from dotenv import load_dotenv
 from werkzeug.utils import secure_filename
 
-from mongodb_storage import (
+from turso_storage import (
     get_db, get_client, close_db,
     load_employee_database, get_employee_by_rfid, get_employee_by_uid, upsert_employee,
     load_attendance_data, save_attendance_data, get_attendance_record, update_attendance_record,
@@ -35,7 +35,7 @@ from mongodb_storage import (
     load_calendar_events, save_calendar_events,
     get_scan_session, update_scan_session,
     save_profile_metadata, get_profile_metadata,
-    mongodb_ping, mongodb_info,
+    turso_ping, turso_info,
 )
 
 # Load local settings when available; platform environment variables take precedence.
@@ -2359,10 +2359,10 @@ def api_health():
         "timestamp": datetime.now().isoformat(),
     }), 200
 
-@app.route("/api/mongodb/status", methods=["GET"])
-def mongodb_status_route():
-    """Check MongoDB connectivity and report status."""
-    reachable = mongodb_ping()
+@app.route("/api/turso/status", methods=["GET"])
+def turso_status_route():
+    """Check Turso connectivity and report status."""
+    reachable = turso_ping()
     return jsonify({
         "status": "success" if reachable else "error",
         "reachable": reachable,
@@ -6396,10 +6396,10 @@ def handle_scanner_options():
 # block never runs — the WSGI server just imports the module — so the
 # scheduler must be started here to guarantee the midnight wipe fires.
 try:
-    mongodb_ping()
-    print("[Boot] MongoDB connection check complete.")
+    turso_ping()
+    print("[Boot] Turso connection check complete.")
 except Exception as e:
-    print(f"[Boot] ⚠️ MongoDB ping error: {e}")
+    print(f"[Boot] ⚠️ Turso ping error: {e}")
 
 ## Main ------------------------------------
 if __name__ == "__main__":
