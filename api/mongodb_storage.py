@@ -110,6 +110,43 @@ def _ensure_indexes(db):
     db.scan_sessions.create_index("rfid", unique=True)
 
 
+def initialize_mongodb() -> Dict[str, Any]:
+    """
+    Initialize the MongoDB connection and ensure all indexes exist.
+
+    This is the serverless-safe equivalent of "creating folders" — MongoDB
+    collections are created automatically on first write, and this function
+    ensures the connection is established and all indexes are in place.
+
+    Call this once at application startup (e.g., in a route handler or
+    during cold start) to verify MongoDB is reachable before serving traffic.
+
+    Returns a status dict with connection info and per-collection document counts.
+    """
+    db = get_db()  # This also calls get_client() and _ensure_indexes()
+
+    collections = [
+        "users", "attendance", "work_status", "daily_stats", "calendar_events",
+        "scans", "scan_events", "activities", "notifications", "employee_settings",
+        "system_settings", "scan_sessions", "profiles",
+    ]
+
+    stats: Dict[str, Any] = {}
+    for coll_name in collections:
+        try:
+            count = db[coll_name].count_documents({})
+            stats[coll_name] = count
+        except Exception:
+            stats[coll_name] = None
+
+    return {
+        "connected": True,
+        "database": MONGODB_DB_NAME,
+        "uri_configured": bool(MONGODB_URI),
+        "collections": stats,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
