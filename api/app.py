@@ -112,7 +112,11 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "tapin-development-secret-ke
 app.permanent_session_lifetime = timedelta(minutes=30)
 
 # Load system settings from MongoDB (no persistent filesystem on Vercel)
-settings = load_settings()
+try:
+    settings = load_settings()
+except Exception as exc:
+    print(f"[app] Warning: Could not load settings from MongoDB: {exc}")
+    settings = {}
 
 # ============================================================================
 # ENVIRONMENT DETECTION
@@ -838,12 +842,22 @@ def send_email(to_email, subject, body):
 
 
 # Load attendance data
-attendance_data = load_attendance_data()
-attendance_records = attendance_data["records"]
+try:
+    attendance_data = load_attendance_data()
+    attendance_records = attendance_data.get("records", [])
+except Exception as exc:
+    print(f"[app] Warning: Could not load attendance data from MongoDB: {exc}")
+    attendance_data = {"records": []}
+    attendance_records = []
 
 # Load scan events
-scan_events_data = load_scan_events()
-scan_events = scan_events_data.get("scan_events", [])
+try:
+    scan_events_data = load_scan_events()
+    scan_events = scan_events_data.get("scan_events", [])
+except Exception as exc:
+    print(f"[app] Warning: Could not load scan events from MongoDB: {exc}")
+    scan_events_data = {"scan_events": []}
+    scan_events = []
 
 if scan_events:
     latest_scan.update({
@@ -1444,7 +1458,11 @@ def initialize_attendance_records():
 # Mirrors the old employee_database in-memory dict used by route handlers.
 
 
-employee_database = load_employee_database()
+try:
+    employee_database = load_employee_database()
+except Exception as exc:
+    print(f"[app] Warning: Could not load employee database from MongoDB: {exc}")
+    employee_database = {}
 
 # In-memory storage for password recovery codes
 # Format: {email: {"code": "123456", "expires": datetime, "attempts": int}}
