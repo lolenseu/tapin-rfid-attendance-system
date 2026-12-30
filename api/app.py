@@ -4020,18 +4020,21 @@ def update_settings():
 
         # Update attendance settings
         if "attendance" in data:
+            settings.setdefault("attendance", {})
             for key in ["work_start", "work_end", "lunch_start", "lunch_end", "grace_period"]:
                 if key in data["attendance"]:
                     settings["attendance"][key] = data["attendance"][key]
 
         # Update institution settings
         if "institution" in data:
+            settings.setdefault("institution", {})
             for key in ["name", "system_name", "academic_year", "hr_email"]:
                 if key in data["institution"]:
                     settings["institution"][key] = data["institution"][key]
 
         # Update system settings (except version which is auto-managed)
         if "system" in data:
+            settings.setdefault("system", {})
             if "version_url" in data["system"]:
                 settings["system"]["version_url"] = data["system"]["version_url"]
 
