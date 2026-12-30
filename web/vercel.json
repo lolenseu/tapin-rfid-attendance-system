@@ -1,8 +1,3 @@
 {
-  "routes": [
-    {
-      "src": "^/pages/.*",
-      "status": 404
-    }
-  ]
+  "routes": []
 }

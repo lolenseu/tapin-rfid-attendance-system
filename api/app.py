@@ -133,7 +133,7 @@ def is_production():
 def get_base_url():
     """Get the base URL for the application."""
     if is_production():
-        return os.environ.get("BASE_URL", "https://lolenseu.pythonanywhere.com")
+        return os.environ.get("BASE_URL", "https://api-tapin.vercel.app")
     else:
         return "http://localhost:5000"
 
@@ -172,8 +172,8 @@ def is_port_in_use(port):
 
 # Allowed origins for both local and production
 ALLOWED_ORIGINS = [
-    # Production
-    "https://lolenseu.pythonanywhere.com",
+    # Production frontend (Vercel)
+    "https://tapin-ispsctagudin.vercel.app",
     # Local development
     "http://localhost:5000",
     "http://127.0.0.1:5000",
