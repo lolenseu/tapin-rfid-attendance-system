@@ -130,6 +130,7 @@ def is_production():
     return os.environ.get("ENVIRONMENT", "").lower() in ["production", "prod"] or \
            os.environ.get("RAILWAY_ENVIRONMENT", "").lower() == "production" or \
            os.environ.get("RENDER", "").lower() == "true" or \
+           os.environ.get("VERCEL", "").lower() in ["1", "true"] or \
            bool(os.environ.get("PYTHONANYWHERE_SITE") or os.environ.get("PYTHONANYWHERE_DOMAIN"))
 
 def get_base_url():
@@ -229,7 +230,16 @@ app.config.update(
 # there is no separate facialrecognition module/file anymore.
 
 # JWT Configuration
-JWT_SECRET = os.environ.get("JWT_SECRET", secrets.token_urlsafe(32))
+_JWT_SECRET = os.environ.get("JWT_SECRET")
+if not _JWT_SECRET:
+    raise RuntimeError(
+        "JWT_SECRET environment variable is not set. "
+        "Please set JWT_SECRET in your Vercel project settings (or .env for local development). "
+        "Without a stable JWT_SECRET, JWT tokens created during login cannot be verified "
+        "on subsequent requests (different serverless cold starts generate different secrets), "
+        "causing immediate logout after login."
+    )
+JWT_SECRET = _JWT_SECRET
 JWT_EXPIRATION = timedelta(hours=3)
 
 # FIXED: Get the base directory more reliably
