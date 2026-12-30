@@ -232,13 +232,15 @@ app.config.update(
 # JWT Configuration
 _JWT_SECRET = os.environ.get("JWT_SECRET")
 if not _JWT_SECRET:
-    raise RuntimeError(
+    import warnings
+    warnings.warn(
         "JWT_SECRET environment variable is not set. "
-        "Please set JWT_SECRET in your Vercel project settings (or .env for local development). "
+        "Please set JWT_SECRET in your Vercel project settings. "
         "Without a stable JWT_SECRET, JWT tokens created during login cannot be verified "
         "on subsequent requests (different serverless cold starts generate different secrets), "
-        "causing immediate logout after login."
+        "causing immediate logout after login. Falling back to a random secret for now."
     )
+    _JWT_SECRET = secrets.token_urlsafe(32)
 JWT_SECRET = _JWT_SECRET
 JWT_EXPIRATION = timedelta(hours=3)
 
