@@ -22,6 +22,7 @@ from werkzeug.utils import secure_filename
 from turso_storage import (
     get_db, get_client, close_db,
     load_employee_database, get_employee_by_rfid, get_employee_by_uid, upsert_employee,
+    delete_employee,
     load_attendance_data, save_attendance_data, get_attendance_record, update_attendance_record,
     load_daily_stats, save_daily_stats, record_daily_scan, reset_daily_stats_if_needed,
     load_work_status_data, save_work_status_data, load_work_status_for_rfid, save_work_status_for_rfid,
@@ -111,11 +112,11 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "tapin-development-secret-key")
 app.permanent_session_lifetime = timedelta(minutes=30)
 
-# Load system settings from MongoDB (no persistent filesystem on Vercel)
+# Load system settings from Turso (no persistent filesystem on Vercel)
 try:
     settings = load_settings()
 except Exception as exc:
-    print(f"[app] Warning: Could not load settings from MongoDB: {exc}")
+    print(f"[app] Warning: Could not load settings from Turso: {exc}")
     settings = {}
 
 # ============================================================================
@@ -480,7 +481,7 @@ WORK_STATUS_PERIODS = {
 }
 
 # Note: All file-system directory creation removed — Vercel serverless has a
-# read-only file system. All storage is handled via MongoDB (mongodb_storage).
+# read-only file system. All storage is handled via Turso (turso_storage).
 
 # Default settings
 DEFAULT_SETTINGS = {
@@ -550,7 +551,7 @@ latest_scan = {
 }
 
 # Track last scan time for each RFID to enforce cooldown
-# Backed by MongoDB scan_sessions collection via get_scan_session()/update_scan_session().
+# Backed by Turso scan_sessions collection via get_scan_session()/update_scan_session().
 # Cooldown between scans for the same RFID (in seconds). Default 3 minutes.
 SCAN_COOLDOWN_SECONDS = 3 * 60
 
@@ -564,7 +565,7 @@ authorized_face_rfids = set()
 FACE_SCAN_ALLOW_DIRECT_DTR = False
 
 # ============================================================================
-# DAILY STATS HELPERS - PERSISTENT DAILY COUNTERS (MongoDB-backed)
+# DAILY STATS HELPERS - PERSISTENT DAILY COUNTERS (Turso-backed)
 # ============================================================================
 # These functions manage the daily_stats.json file which tracks:
 #   - present_count     : number of UNIQUE employees who tapped in today
@@ -581,24 +582,24 @@ FACE_SCAN_ALLOW_DIRECT_DTR = False
 #   - Every read/write also checks the date and resets if needed.
 
 
-# _mysql_sync_daily_stats removed — daily stats now stored in MongoDB via mongodb_storage.
+# _mysql_sync_daily_stats removed — daily stats now stored in Turso via turso_storage.
 
 
-# _mysql_sync_notifications removed — notifications now stored in MongoDB via mongodb_storage.
+# _mysql_sync_notifications removed — notifications now stored in Turso via turso_storage.
 
 
-# _mysql_sync_system_settings removed — settings now stored in MongoDB via mongodb_storage.
+# _mysql_sync_system_settings removed — settings now stored in Turso via turso_storage.
 
 
-# run_postgres_storage_sync removed — storage sync no longer needed with MongoDB.
+# run_postgres_storage_sync removed — storage sync no longer needed with Turso.
 
 
-# Nightly feed wipe and scheduler removed — feeds now live in MongoDB and are
+# Nightly feed wipe and scheduler removed — feeds now live in Turso and are
 # managed per-document rather than wiped on a schedule.
 
 
 ## Functions ------------------------------------
-# Image metadata handled by save_profile_metadata() in mongodb_storage.
+# Image metadata handled by save_profile_metadata() in turso_storage.
 
 
 # Compute the required daily work hours from the current settings.
@@ -694,12 +695,12 @@ def _sanitize_rfid(rfid):
     return cleaned
 
 
-# load_notifications — provided by mongodb_storage import (MongoDB-backed).
+# load_notifications — provided by turso_storage import (Turso-backed).
 
 
-# Notification functions — provided by mongodb_storage imports (MongoDB-backed).
+# Notification functions — provided by turso_storage imports (Turso-backed).
 # save_notifications, push_notification, clear_notifications, mark_notification_read
-# are all imported from mongodb_storage.
+# are all imported from turso_storage.
 
 
 def send_email(to_email, subject, body):
@@ -746,7 +747,7 @@ def send_email(to_email, subject, body):
         print(f"Failed to send email ({type(e).__name__}): {e}")
         return False
 
-# mark_all_notifications_read, delete_notification — provided by mongodb_storage imports.
+# mark_all_notifications_read, delete_notification — provided by turso_storage imports.
 
 
 # ============================================================================
@@ -768,14 +769,14 @@ def send_email(to_email, subject, body):
 # Before overwriting any settings file, the previous content is copied to
 # <RFID>.json.backup in the SAME folder — exactly like users.json.backup.
 
-# Employee settings helpers — provided by mongodb_storage imports (MongoDB-backed).
+# Employee settings helpers — provided by turso_storage imports (Turso-backed).
 # _employee_settings_path, _employee_settings_backup_path, _empty_employee_settings_doc,
 # _backup_employee_settings_file are no longer needed.
 
 
-# Employee settings functions — provided by mongodb_storage imports (MongoDB-backed).
+# Employee settings functions — provided by turso_storage imports (Turso-backed).
 # load_employee_settings, save_employee_settings, update_employee_setting,
-# get_employee_setting are all imported from mongodb_storage.
+# get_employee_setting are all imported from turso_storage.
 
 
 # ============================================================================
@@ -790,21 +791,21 @@ def send_email(to_email, subject, body):
 # Every write goes to BOTH files so they always match. Only the feed copy
 # is emptied at 12:00 AM by perform_nightly_feed_wipe().
 
-# Work status helpers — provided by mongodb_storage imports (MongoDB-backed).
+# Work status helpers — provided by turso_storage imports (Turso-backed).
 # _empty_work_status, _normalize_work_status_payload are no longer needed.
 
 
-# Work status functions — provided by mongodb_storage imports (MongoDB-backed).
+# Work status functions — provided by turso_storage imports (Turso-backed).
 # load_work_status_data, save_work_status_data, load_work_status_feed_data,
-# save_work_status_feed_data are all imported from mongodb_storage.
+# save_work_status_feed_data are all imported from turso_storage.
 
 
-# Work status data — loaded from MongoDB via save_work_status_data / load_work_status_data imports.
+# Work status data — loaded from Turso via save_work_status_data / load_work_status_data imports.
 # Module-level work_status_data / work_status_feed_data initialization removed —
-# work status is now read from MongoDB per-request.
+# work status is now read from Turso per-request.
 
 
-# Activity feed, scan events, scan feed — provided by mongodb_storage imports (MongoDB-backed).
+# Activity feed, scan events, scan feed — provided by turso_storage imports (Turso-backed).
 # load_activity_feed, save_activity_feed, add_activity, load_scan_events,
 # save_scan_events, load_scan_feed, save_scan_feed, add_scan_to_feed are all imported.
 
@@ -814,7 +815,7 @@ try:
     attendance_data = load_attendance_data()
     attendance_records = attendance_data.get("records", [])
 except Exception as exc:
-    print(f"[app] Warning: Could not load attendance data from MongoDB: {exc}")
+    print(f"[app] Warning: Could not load attendance data from Turso: {exc}")
     attendance_data = {"records": []}
     attendance_records = []
 
@@ -823,7 +824,7 @@ try:
     scan_events_data = load_scan_events()
     scan_events = scan_events_data.get("scan_events", [])
 except Exception as exc:
-    print(f"[app] Warning: Could not load scan events from MongoDB: {exc}")
+    print(f"[app] Warning: Could not load scan events from Turso: {exc}")
     scan_events_data = {"scan_events": []}
     scan_events = []
 
@@ -834,7 +835,7 @@ if scan_events:
     })
 
 # Save DTR records to the attendance database (ONLY records, no scan events).
-# save_attendance_data is now provided by mongodb_storage (imported above).
+# save_attendance_data is now provided by turso_storage (imported above).
 
 # Build DTR dictionary for a month
 def build_dtr_dict(year, month):
@@ -1086,7 +1087,7 @@ def determine_scan_type(day_data, scan_time, employee):
     # Block if the LAST recorded tap for this RFID was the SAME direction
     # (in / out) and it happened within the cooldown window. This stops an
     # accidental double-tap from burning the next slot.
-    # Backed by MongoDB scan_sessions collection via get_scan_session().
+    # Backed by Turso scan_sessions collection via get_scan_session().
     def any_scan_within_cooldown():
         session = get_scan_session(rfid)
         if not session:
@@ -1422,15 +1423,22 @@ def initialize_attendance_records():
     print(f"Initialized attendance records - {records_created} employees checked")
 
 # Build the RFID lookup database from all user roles.
-# load_employee_database — provided by mongodb_storage import (MongoDB-backed).
+# load_employee_database — provided by turso_storage import (Turso-backed).
 # Mirrors the old employee_database in-memory dict used by route handlers.
 
 
 try:
     employee_database = load_employee_database()
 except Exception as exc:
-    print(f"[app] Warning: Could not load employee database from MongoDB: {exc}")
+    print(f"[app] Warning: Could not load employee database from Turso: {exc}")
     employee_database = {}
+
+# Load work status data from Turso (source of truth for requests/approved/rejected).
+try:
+    work_status_data = load_work_status_data()
+except Exception as exc:
+    print(f"[app] Warning: Could not load work status data from Turso: {exc}")
+    work_status_data = {"requests": [], "approved": [], "rejected": []}
 
 # In-memory storage for password recovery codes
 # Format: {email: {"code": "123456", "expires": datetime, "attempts": int}}
@@ -1520,7 +1528,7 @@ def get_dashboard_statistics():
         try:
             os.makedirs(PROFILE_STORAGE, exist_ok=True)
         except OSError:
-            pass  # Read-only file system on Vercel — profiles stored in MongoDB
+            pass  # Read-only file system on Vercel — profiles stored in Turso
         _allowed_exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
         profile_images = sum(
             1 for f in os.listdir(PROFILE_STORAGE)
@@ -3455,7 +3463,7 @@ def request_work_status():
 
         # Append to the persistent structure and mirror to BOTH files.
         work_status_data["requests"].append(work_status_request)
-        save_both_work_status_files(work_status_data)
+        save_work_status_data(work_status_data)
 
         # Log activity
         add_activity(
@@ -3829,8 +3837,8 @@ def approve_work_status(request_id):
                             break
                     break
 
-        # Mirror to BOTH work status files.
-        save_both_work_status_files(work_status_data)
+        # Mirror to Turso.
+        save_work_status_data(work_status_data)
         save_attendance_data(attendance_records)
 
         # Log activity
@@ -3900,8 +3908,8 @@ def reject_work_status(request_id):
         work_status_data["rejected"].append(request_to_reject)
         work_status_data["requests"].pop(request_index)
 
-        # Mirror to BOTH work status files.
-        save_both_work_status_files(work_status_data)
+        # Mirror to Turso.
+        save_work_status_data(work_status_data)
 
         # Log activity
         add_activity(
@@ -4452,7 +4460,7 @@ def _face_list_profile_images():
     try:
         os.makedirs(PROFILE_STORAGE, exist_ok=True)
     except OSError:
-        pass  # Read-only file system on Vercel — profiles stored in MongoDB
+        pass  # Read-only file system on Vercel — profiles stored in Turso
     allowed_exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
     return sorted(
         f for f in os.listdir(PROFILE_STORAGE)
@@ -4466,7 +4474,7 @@ def _face_find_profile_image_for_rfid(rfid):
     try:
         os.makedirs(PROFILE_STORAGE, exist_ok=True)
     except OSError:
-        pass  # Read-only file system on Vercel — profiles stored in MongoDB
+        pass  # Read-only file system on Vercel — profiles stored in Turso
     rfid_clean = str(rfid).strip().upper()
     allowed_exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
     for ext in allowed_exts:
@@ -4547,7 +4555,7 @@ def _face_log_scan(rfid, employee, confidence, status, scan_type="face_verificat
     try:
         os.makedirs(os.path.dirname(FACE_SCAN_LOG_FILE), exist_ok=True)
     except OSError:
-        pass  # Read-only file system on Vercel — scan logs stored in MongoDB
+        pass  # Read-only file system on Vercel — scan logs stored in Turso
     source_path = FACE_SCAN_LOG_FILE
     if not os.path.exists(source_path) and os.path.exists(LEGACY_FACE_SCAN_LOG_FILE):
         source_path = LEGACY_FACE_SCAN_LOG_FILE
@@ -5546,7 +5554,7 @@ def forgot_password_verify_code():
 
 
 ## Employee Management Routes ------------------------------------
-# Register a new admin, HR, or employee account.
+# Register a new admin, HR, or employee account (Turso-backed).
 @app.route("/api/register-employee", methods=["POST"])
 def register_employee():
     try:
@@ -5566,43 +5574,39 @@ def register_employee():
                 "message": "Role must be admin, hr, or employee"
             }), 400
 
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        category = "employees" if role == "employee" else role
-        image_file = request.files.get("image")
-        image_path = ""
-
-        try:
-            os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
-        except OSError:
-            pass  # Read-only file system on Vercel — users stored in MongoDB
-
-        if os.path.exists(USER_DATA_FILE):
-            with open(USER_DATA_FILE, "r", encoding="utf-8") as f:
-                database = json.load(f)
-        else:
-            database = {"admin": [], "hr": [], "employees": []}
-
-        username = str(data.get("username", "")).strip()
         rfid = str(data.get("rfid", "")).strip().upper()
+        username = str(data.get("username", "")).strip()
 
-        if any(emp.get("rfid", "").strip().upper() == rfid or emp.get("username") == username
-               for records in database.values() for emp in records):
-            return jsonify({
-                "status": "error",
-                "message": "RFID or username is already registered"
-            }), 409
+        # Check for duplicate RFID or username in Turso
+        existing_emps = load_employee_database()
+        for emp in existing_emps.values():
+            if emp.get("rfid", "").strip().upper() == rfid:
+                return jsonify({
+                    "status": "error",
+                    "message": "RFID is already registered"
+                }), 409
+            if emp.get("username") == username:
+                return jsonify({
+                    "status": "error",
+                    "message": "Username is already registered"
+                }), 409
 
-        uid_start, uid_end = ROLE_UID_RANGES[role]
-        employee_uids = [
-            int(emp.get("uid"))
-            for records in database.values()
-            for emp in records
+        # Generate UID based on existing employees in Turso
+        role_uid_ranges = {"admin": (1, 9), "hr": (10, 19), "employee": (20, 999)}
+        uid_start, uid_end = role_uid_ranges[role]
+        existing_uids = [
+            int(emp.get("uid", "0"))
+            for emp in existing_emps.values()
             if str(emp.get("uid", "")).isdigit()
         ]
-        role_uids = [value for value in employee_uids if uid_start <= value <= uid_end]
+        role_uids = [v for v in existing_uids if uid_start <= v <= uid_end]
         uid = str(max([uid_start - 1] + role_uids) + 1).zfill(3)
 
-        # Process image with compression
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        # Process image upload
+        image_file = request.files.get("image")
+        image_path = ""
         if image_file and image_file.filename:
             extension = os.path.splitext(image_file.filename)[1].lower()
             if extension not in [".jpg", ".jpeg", ".png", ".gif", ".webp"]:
@@ -5611,9 +5615,8 @@ def register_employee():
                     "message": "Image must be JPG, JPEG, PNG, GIF, or WEBP"
                 }), 400
 
-            # Image stored via MongoDB profile metadata (no persistent filesystem on Vercel)
-            image_path = ""
-            save_profile_metadata(rfid, image_path, content_type="image/jpeg")
+            # Image metadata stored via Turso (no persistent filesystem on Vercel)
+            save_profile_metadata(rfid, "", content_type="image/jpeg")
 
         employee = {
             "uid": uid,
@@ -5637,16 +5640,11 @@ def register_employee():
             "timestamp_creation": now,
             "timestamp_modified": now
         }
-        database.setdefault(category, []).append(employee)
 
-        if os.path.exists(USER_DATA_FILE):
-            import shutil
-            shutil.copy2(USER_DATA_FILE, USER_DATA_FILE + ".backup")
+        # Save to Turso
+        upsert_employee(employee)
 
-        with open(USER_DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(database, f, indent=4)
-            f.write("\n")
-
+        # Update in-memory cache
         employee_database[rfid] = employee
 
         print("Registered:", employee["firstname"], employee["lastname"], "UID:", uid, "RFID:", rfid)
@@ -5659,7 +5657,7 @@ def register_employee():
             "employee"
         )
 
-        # Create an empty notification file for the new user, with a welcome entry.
+        # Push welcome notification
         try:
             push_notification(
                 rfid,
@@ -5684,68 +5682,19 @@ def register_employee():
             "message": "Registration failed: " + str(e)
         }), 500
 
-# Update employee data - FIXED to handle image updates
+# Update employee data - Turso-backed
 @app.route("/api/update-employee/<rfid>", methods=["PUT"])
 def update_employee(rfid):
     try:
         rfid = rfid.strip().upper()
         data = request.form
 
-        try:
-            os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
-        except OSError:
-            pass  # Read-only file system on Vercel — users stored in MongoDB
+        # Find existing employee in Turso by RFID (URL key) or by UID
+        existing = get_employee_by_rfid(rfid)
+        if not existing:
+            existing = get_employee_by_uid(rfid)
 
-        if not os.path.exists(USER_DATA_FILE):
-            return jsonify({
-                "status": "error",
-                "message": "Database file not found"
-            }), 404
-
-        with open(USER_DATA_FILE, "r", encoding="utf-8") as f:
-            database = json.load(f)
-
-        found = False
-        updated_employee = None
-        category_found = None
-        index_found = None
-
-        # The URL key can be either the employee's UID, their stored RFID, or
-        # (if the caller is renaming) the RFID as submitted in the form body.
-        # We normalize every candidate to uppercase for the RFID comparison so
-        # a case mismatch can never cause "Employee not found".
-        url_key = rfid  # already .strip().upper() at the top of the function
-        body_rfid = str(data.get("rfid", "")).strip().upper()
-
-        def _matches(emp):
-            """Return True if the employee record matches the URL key."""
-            emp_rfid = str(emp.get("rfid", "")).strip().upper()
-            emp_uid = str(emp.get("uid", "")).strip()
-            if emp_rfid and emp_rfid == url_key:
-                return True
-            if emp_uid and emp_uid == url_key:
-                return True
-            # When the caller is renaming the RFID, the URL still contains the
-            # OLD RFID (or the UID). Match the form-body RFID too so the record
-            # is always found even if the hidden field was stale.
-            if body_rfid and emp_rfid and emp_rfid == body_rfid:
-                return True
-            return False
-
-        for category in ["admin", "hr", "employees"]:
-            if category in database:
-                for idx, emp in enumerate(database[category]):
-                    if _matches(emp):
-                        found = True
-                        category_found = category
-                        index_found = idx
-                        updated_employee = emp
-                        break
-                if found:
-                    break
-
-        if not found:
-            print(f"update_employee: no match for URL key '{url_key}' (body rfid='{body_rfid}')")
+        if not existing:
             return jsonify({
                 "status": "error",
                 "message": "Employee not found"
@@ -5753,141 +5702,71 @@ def update_employee(rfid):
 
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        # Update text fields
-        if "lastname" in data and data.get("lastname"):
-            updated_employee["lastname"] = str(data.get("lastname", "")).strip()
-        if "firstname" in data and data.get("firstname"):
-            updated_employee["firstname"] = str(data.get("firstname", "")).strip()
-        if "address" in data and data.get("address"):
-            updated_employee["address"] = str(data.get("address", "")).strip()
-        if "bdate" in data and data.get("bdate"):
-            updated_employee["bdate"] = str(data.get("bdate", "")).strip()
-        if "cpnumber" in data and data.get("cpnumber"):
-            updated_employee["cpnumber"] = str(data.get("cpnumber", "")).strip()
-        if "email" in data and data.get("email"):
-            updated_employee["email"] = str(data.get("email", "")).strip()
-        if "username" in data and data.get("username"):
-            updated_employee["username"] = str(data.get("username", "")).strip()
-        if "department" in data:
-            updated_employee["department"] = str(data.get("department", "")).strip() or None
-        if "position" in data:
-            updated_employee["position"] = str(data.get("position", "")).strip() or None
-        if "employment_type" in data:
-            updated_employee["employment_type"] = str(data.get("employment_type", "")).strip() or None
-        if "functional_role" in data:
-            updated_employee["functional_role"] = str(data.get("functional_role", "")).strip() or None
-        if "gender" in data:
-            updated_employee["gender"] = str(data.get("gender", "")).strip() or None
+        # Start from the existing record and apply only the fields that were provided
+        updated_employee = dict(existing)
+
+        # Update simple text fields (only when provided and non-empty)
+        updatable_text_fields = [
+            "lastname", "firstname", "address", "bdate", "cpnumber",
+            "email", "username", "department", "position",
+            "employment_type", "functional_role", "gender",
+        ]
+        for field in updatable_text_fields:
+            if field in data and data.get(field):
+                updated_employee[field] = str(data.get(field, "")).strip() or None
 
         # Update password if provided
         if "password" in data and data.get("password"):
-            updated_employee["password_hash"] = hashlib.md5(str(data.get("password", "")).encode("utf-8")).hexdigest()
+            updated_employee["password_hash"] = hashlib.md5(
+                str(data.get("password", "")).encode("utf-8")
+            ).hexdigest()
 
-        # Handle image update
+        # Handle image upload
         image_file = request.files.get("image")
         if image_file and image_file.filename:
-            # Validate file extension
             extension = os.path.splitext(image_file.filename)[1].lower()
             if extension not in [".jpg", ".jpeg", ".png", ".gif", ".webp"]:
                 return jsonify({
                     "status": "error",
                     "message": "Image must be JPG, JPEG, PNG, GIF, or WEBP"
                 }), 400
-
-            # Delete old image file if it exists
-            old_image = updated_employee.get("image")
-            if old_image:
-                old_image_path = os.path.join(BASE_DIR, old_image)
-                if os.path.exists(old_image_path):
-                    try:
-                        os.remove(old_image_path)
-                        print(f"Deleted old image: {old_image_path}")
-                    except Exception as e:
-                        print(f"Error deleting old image: {e}")
-
-            # Image stored via MongoDB profile metadata (no persistent filesystem on Vercel)
-            image_path = ""
-            save_profile_metadata(rfid, image_path, content_type="image/jpeg")
-            updated_employee["image"] = image_path
-            print(f"New image saved: {image_path}")
+            # Image metadata stored via Turso (no persistent filesystem on Vercel)
+            save_profile_metadata(rfid, "", content_type="image/jpeg")
+            updated_employee["image"] = ""
+            print(f"New image metadata saved for RFID {rfid}")
 
         # Allow changing RFID via form data (client sends new value in 'rfid')
-        new_rfid_value = None
         if "rfid" in data and data.get("rfid"):
             candidate = str(data.get("rfid", "")).strip().upper()
             if candidate and candidate != rfid:
-                # ensure uniqueness across database
-                collision = False
-                for cat in ["admin", "hr", "employees"]:
-                    if cat in database:
-                        for emp in database[cat]:
-                            if emp.get("rfid", "").strip().upper() == candidate:
-                                collision = True
-                                break
-                    if collision:
-                        break
-                if collision:
+                # Ensure uniqueness across all employees
+                conflict = get_employee_by_rfid(candidate)
+                if conflict:
                     return jsonify({
                         "status": "error",
                         "message": "RFID already assigned to another employee"
                     }), 400
 
-                # update the employee object and attendance records
+                # Delete the old record (keyed by old RFID) and upsert with the new RFID
+                delete_employee(rfid)
                 updated_employee["rfid"] = candidate
-                new_rfid_value = candidate
-                try:
-                    for rec in attendance_records:
-                        if rec.get("uid") == updated_employee.get("uid"):
-                            rec["rfid"] = candidate
-                    # persist attendance changes
-                    save_attendance_data(attendance_records)
-                except Exception as e:
-                    print(f"Warning: failed to update attendance records for RFID change: {e}")
+                print(f"RFID changed from {rfid} to {candidate}")
 
         updated_employee["timestamp_modified"] = now
 
-        # Update database
-        database[category_found][index_found] = updated_employee
+        # Save to Turso (INSERT OR REPLACE by uid)
+        upsert_employee(updated_employee)
 
-        # Create backup
-        import shutil
-        shutil.copy2(USER_DATA_FILE, USER_DATA_FILE + ".backup")
-
-        # Save to file
-        with open(USER_DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(database, f, indent=4)
-            f.write("\n")
-
-        # Update in-memory database (handle RFID rename if requested)
-        try:
-            # Capture the OLD RFID before we mutate anything — this is the
-            # actual key the employee was stored under in employee_database,
-            # which is NOT necessarily the URL key (the URL key may be the UID).
-            old_rfid_for_cache = None
-            for k, v in list(employee_database.items()):
-                if v is updated_employee or (
-                    str(v.get("uid", "")).strip() == str(updated_employee.get("uid", "")).strip()
-                    and str(updated_employee.get("uid", "")).strip()
-                ):
-                    old_rfid_for_cache = k
-                    break
-
-            if old_rfid_for_cache and old_rfid_for_cache in employee_database:
-                try:
-                    del employee_database[old_rfid_for_cache]
-                except Exception:
-                    pass
-
-            # Re-key by the (possibly new) RFID so subsequent lookups work.
-            final_rfid = str(updated_employee.get("rfid", "")).strip().upper()
-            if final_rfid:
-                employee_database[final_rfid] = updated_employee
-            else:
-                # No RFID — keep the synthetic UID key so it still appears.
-                uid_key = f"__UID__{updated_employee.get('uid', '')}"
-                employee_database[uid_key] = updated_employee
-        except Exception as e:
-            print(f"Warning: failed to update in-memory employee_database mapping: {e}")
+        # Update in-memory cache: remove old key, add under new/updated RFID
+        old_rfid_key = rfid
+        final_rfid = str(updated_employee.get("rfid", "")).strip().upper()
+        if old_rfid_key in employee_database:
+            del employee_database[old_rfid_key]
+        if final_rfid:
+            employee_database[final_rfid] = updated_employee
+        else:
+            uid_key = f"__UID__{updated_employee.get('uid', '')}"
+            employee_database[uid_key] = updated_employee
 
         # Log activity
         add_activity(
@@ -5900,7 +5779,7 @@ def update_employee(rfid):
         # Notify the employee that their profile was updated.
         try:
             push_notification(
-                updated_employee.get("rfid") or rfid,
+                final_rfid or rfid,
                 "Profile Updated",
                 "Your profile information was updated successfully.",
                 notif_type="employee",
@@ -5925,6 +5804,105 @@ def update_employee(rfid):
             "status": "error",
             "message": "Update failed: " + str(e)
         }), 500
+
+
+# ============================================================================
+# EMPLOYEE CRUD ROUTES (Turso-backed)
+# ============================================================================
+
+# List all employees
+@app.route("/api/employees", methods=["GET"])
+def list_employees():
+    """Get all employees from Turso."""
+    employees = load_employee_database()
+    result = []
+    for emp in employees.values():
+        result.append({
+            "uid": emp.get("uid"),
+            "rfid": emp.get("rfid"),
+            "employeeid": emp.get("employeeid"),
+            "lastname": emp.get("lastname"),
+            "firstname": emp.get("firstname"),
+            "address": emp.get("address"),
+            "bdate": emp.get("bdate"),
+            "cpnumber": emp.get("cpnumber"),
+            "email": emp.get("email"),
+            "username": emp.get("username"),
+            "gender": emp.get("gender"),
+            "role": emp.get("role"),
+            "department": emp.get("department"),
+            "position": emp.get("position"),
+            "employment_type": emp.get("employment_type"),
+            "functional_role": emp.get("functional_role"),
+            "image": emp.get("image"),
+            "timestamp_creation": emp.get("timestamp_creation"),
+            "timestamp_modified": emp.get("timestamp_modified"),
+        })
+    # Sort by lastname then firstname for stable ordering
+    result.sort(key=lambda e: (e.get("lastname") or "", e.get("firstname") or ""))
+    return jsonify({
+        "status": "success",
+        "data": result,
+        "total": len(result)
+    }), 200
+
+
+# Get a single employee by RFID (or UID)
+@app.route("/api/employees/<rfid>", methods=["GET"])
+def get_employee_route(rfid):
+    """Get a single employee by RFID from Turso."""
+    safe_rfid = rfid.strip().upper()
+    employee = get_employee_by_rfid(safe_rfid)
+    if not employee:
+        # Fallback: try looking up by UID
+        employee = get_employee_by_uid(safe_rfid)
+    if not employee:
+        return jsonify({
+            "status": "error",
+            "message": "Employee not found"
+        }), 404
+    return jsonify({
+        "status": "success",
+        "data": employee
+    }), 200
+
+
+# Delete an employee by RFID
+@app.route("/api/employees/<rfid>", methods=["DELETE"])
+def delete_employee_route(rfid):
+    """Delete an employee by RFID from Turso."""
+    safe_rfid = rfid.strip().upper()
+    employee = get_employee_by_rfid(safe_rfid)
+    if not employee:
+        return jsonify({
+            "status": "error",
+            "message": "Employee not found"
+        }), 404
+
+    deleted = delete_employee(safe_rfid)
+    if not deleted:
+        return jsonify({
+            "status": "error",
+            "message": "Failed to delete employee"
+        }), 500
+
+    # Remove from in-memory cache
+    if safe_rfid in employee_database:
+        del employee_database[safe_rfid]
+
+    # Log activity
+    add_activity(
+        "employee_deleted",
+        f"Employee {employee.get('firstname', '')} {employee.get('lastname', '')} (ID: {employee.get('employeeid', '')}) was deleted",
+        {"name": "System", "uid": "system"},
+        "employee"
+    )
+
+    return jsonify({
+        "status": "success",
+        "message": "Employee deleted successfully"
+    }), 200
+
 
 ## Dashboard Routes ------------------------------------
 # Return all current dashboard data in one authenticated response.
@@ -6329,6 +6307,8 @@ def page_not_found(e):
 @app.route("/api/verify-token", methods=["OPTIONS"])
 @app.route("/api/register-employee", methods=["OPTIONS"])
 @app.route("/api/update-employee/<rfid>", methods=["OPTIONS"])
+@app.route("/api/employees", methods=["OPTIONS"])
+@app.route("/api/employees/<rfid>", methods=["OPTIONS"])
 @app.route("/api/receive-rfid", methods=["OPTIONS"])
 @app.route("/api/device-ping", methods=["OPTIONS"])
 @app.route("/api/scan-feed", methods=["OPTIONS"])
@@ -6355,7 +6335,7 @@ def page_not_found(e):
 @app.route("/api/notifications/<rfid>/<notification_id>", methods=["OPTIONS"])
 @app.route("/api/work-status-attachment/meta/<rfid>/<filename>", methods=["OPTIONS"])
 @app.route("/api/health", methods=["OPTIONS"])
-@app.route("/api/mongodb/status", methods=["OPTIONS"])
+@app.route("/api/turso/status", methods=["OPTIONS"])
 def handle_options():
     response = jsonify({"status": "ok"})
     origin = request.headers.get("Origin")

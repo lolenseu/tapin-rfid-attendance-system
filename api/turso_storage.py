@@ -424,6 +424,20 @@ def get_employee_by_uid(uid: str) -> Optional[Dict[str, Any]]:
     return _serialize_doc(_row_to_dict(result))
 
 
+def delete_employee(rfid: str) -> bool:
+    """Delete an employee record by RFID. Returns True if deleted."""
+    client = get_client()
+    rfid = (rfid or "").strip().upper()
+    result = client.execute(
+        "DELETE FROM employees WHERE rfid = ?", [rfid]
+    )
+    # libsql-client doesn't return rowcount directly; check if record existed
+    existing = client.execute(
+        "SELECT * FROM employees WHERE rfid = ?", [rfid]
+    )
+    return _row_to_dict(existing) is None
+
+
 def upsert_employee(employee: Dict[str, Any]) -> str:
     """Insert or update a single employee record. Returns the uid."""
     client = get_client()
