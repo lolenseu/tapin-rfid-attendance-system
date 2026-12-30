@@ -9,6 +9,8 @@ import io
 import re
 import socket
 import mimetypes
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from contextlib import contextmanager
@@ -214,7 +216,7 @@ app.config.update(
     SESSION_COOKIE_PATH='/',
     SESSION_COOKIE_DOMAIN=None,
     SESSION_COOKIE_NAME='tapin_session',
-    SESSION_TYPE='filesystem'
+    SESSION_TYPE='filesystem' if not is_production() else 'null',
 )
 
 # ============================================================================
@@ -5553,6 +5555,73 @@ def forgot_password_verify_code():
         }), 500
 
 
+# ---------------------------------------------------------------------------
+# Vercel Blob image upload helper
+# ---------------------------------------------------------------------------
+def upload_image_to_blob(image_file, filename: str) -> str:
+    """Upload an image to Vercel Blob and return the public download URL.
+
+    Returns empty string if BLOB_READ_WRITE_TOKEN is not configured
+    or if the upload fails (caller should fall back to no image).
+    """
+    token = os.environ.get("BLOB_READ_WRITE_TOKEN", "").strip()
+    if not token:
+        print("Warning: BLOB_READ_WRITE_TOKEN not set; skipping image upload")
+        return ""
+
+    try:
+        content_type = image_file.content_type or "image/jpeg"
+        image_file.seek(0)
+        file_data = image_file.read()
+
+        # Step 1: Request an upload URL from Vercel Blob
+        payload = json.dumps({
+            "filename": filename,
+            "contentType": content_type,
+            "access": "public"
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://blob.vercel-storage.com/upload",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            method="PUT",
+        )
+
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+
+        upload_url = result.get("uploadUrl")
+        download_url = result.get("downloadUrl")
+
+        if not upload_url:
+            print(f"Vercel Blob: no uploadUrl in response: {result}")
+            return ""
+
+        # Step 2: Upload the file binary to the upload URL
+        upload_req = urllib.request.Request(
+            upload_url,
+            data=file_data,
+            headers={
+                "Content-Type": content_type,
+                "x-blob-content-type": content_type,
+            },
+            method="PUT",
+        )
+
+        with urllib.request.urlopen(upload_req, timeout=60) as resp:
+            pass  # Upload successful
+
+        return download_url or ""
+
+    except Exception as e:
+        print(f"Vercel Blob upload failed: {e}")
+        return ""
+
+
 ## Employee Management Routes ------------------------------------
 # Register a new admin, HR, or employee account (Turso-backed).
 @app.route("/api/register-employee", methods=["POST"])
@@ -5615,8 +5684,12 @@ def register_employee():
                     "message": "Image must be JPG, JPEG, PNG, GIF, or WEBP"
                 }), 400
 
-            # Image metadata stored via Turso (no persistent filesystem on Vercel)
-            save_profile_metadata(rfid, "", content_type="image/jpeg")
+            # Upload image to Vercel Blob
+            filename = f"{rfid}_{secure_filename(image_file.filename)}"
+            image_path = upload_image_to_blob(image_file, filename)
+
+            # Save profile metadata in Turso
+            save_profile_metadata(rfid, image_path, content_type="image/jpeg")
 
         employee = {
             "uid": uid,
@@ -5730,10 +5803,17 @@ def update_employee(rfid):
                     "status": "error",
                     "message": "Image must be JPG, JPEG, PNG, GIF, or WEBP"
                 }), 400
-            # Image metadata stored via Turso (no persistent filesystem on Vercel)
-            save_profile_metadata(rfid, "", content_type="image/jpeg")
-            updated_employee["image"] = ""
-            print(f"New image metadata saved for RFID {rfid}")
+            # Upload image to Vercel Blob
+            filename = f"{rfid}_{secure_filename(image_file.filename)}"
+            image_url = upload_image_to_blob(image_file, filename)
+            if image_url:
+                save_profile_metadata(rfid, image_url, content_type="image/jpeg")
+                updated_employee["image"] = image_url
+                print(f"New image uploaded for RFID {rfid}: {image_url}")
+            else:
+                save_profile_metadata(rfid, "", content_type="image/jpeg")
+                updated_employee["image"] = ""
+                print(f"Image upload skipped for RFID {rfid} (Blob not configured)")
 
         # Allow changing RFID via form data (client sends new value in 'rfid')
         if "rfid" in data and data.get("rfid"):
