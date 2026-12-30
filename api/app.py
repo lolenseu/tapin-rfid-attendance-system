@@ -479,40 +479,8 @@ WORK_STATUS_PERIODS = {
     "whole_day": "Whole Day"
 }
 
-# Ensure directories exist
-os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(ATTENDANCE_DATA_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(WORK_STATUS_DATA_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(DAILY_STATS_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(PROFILE_STORAGE), exist_ok=True)
-os.makedirs(os.path.dirname(SCAN_FEED_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(SCAN_EVENTS_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(WORK_STATUS_FEED_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(ACTIVITY_FEED_FILE), exist_ok=True)
-os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
-os.makedirs(NOTIFICATION_STORAGE, exist_ok=True)
-os.makedirs(EMPLOYEE_SETTINGS_STORAGE, exist_ok=True)
-os.makedirs(WORK_STATUS_REQUEST_STORAGE, exist_ok=True)
-
-# Debug: Print paths to verify
-print(f"BASE_DIR: {BASE_DIR}")
-print(f"USER_DATA_FILE: {USER_DATA_FILE}")
-print(f"ATTENDANCE_DATA_FILE: {ATTENDANCE_DATA_FILE}")
-print(f"WORK_STATUS_DATA_FILE: {WORK_STATUS_DATA_FILE}")
-print(f"DAILY_STATS_FILE: {DAILY_STATS_FILE}")
-print(f"PROFILE_STORAGE: {PROFILE_STORAGE}")
-print(f"SCAN_FEED_FILE: {SCAN_FEED_FILE}")
-print(f"SCAN_EVENTS_FILE: {SCAN_EVENTS_FILE}")
-print(f"WORK_STATUS_FEED_FILE: {WORK_STATUS_FEED_FILE}")
-print(f"ACTIVITY_FEED_FILE: {ACTIVITY_FEED_FILE}")
-print(f"SETTINGS_FILE: {SETTINGS_FILE}")
-print(f"NOTIFICATION_STORAGE: {NOTIFICATION_STORAGE}")
-print(f"WORK_STATUS_REQUEST_STORAGE: {WORK_STATUS_REQUEST_STORAGE}")
-print(f"REPORTLAB_AVAILABLE: {REPORTLAB_AVAILABLE}")
-print(f"REQUESTS_AVAILABLE: {REQUESTS_AVAILABLE}")
-print(f"PIL_AVAILABLE: {PIL_AVAILABLE}")
-print(f"Environment: {'Production' if is_production() else 'Development'}")
-print(f"Base URL: {get_base_url()}")
+# Note: All file-system directory creation removed — Vercel serverless has a
+# read-only file system. All storage is handled via MongoDB (mongodb_storage).
 
 # Default settings
 DEFAULT_SETTINGS = {
@@ -1549,7 +1517,10 @@ def get_dashboard_statistics():
     # display "Profile Samples" without a separate request. Only JPG/PNG/
     # GIF/WEBP/BMP files count — same extension list used by the face API.
     try:
-        os.makedirs(PROFILE_STORAGE, exist_ok=True)
+        try:
+            os.makedirs(PROFILE_STORAGE, exist_ok=True)
+        except OSError:
+            pass  # Read-only file system on Vercel — profiles stored in MongoDB
         _allowed_exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
         profile_images = sum(
             1 for f in os.listdir(PROFILE_STORAGE)
@@ -3421,7 +3392,10 @@ def request_work_status():
 
                 # Create employee-specific directory
                 employee_work_status_dir = os.path.join(WORK_STATUS_REQUEST_STORAGE, rfid)
-                os.makedirs(employee_work_status_dir, exist_ok=True)
+                try:
+                    os.makedirs(employee_work_status_dir, exist_ok=True)
+                except OSError:
+                    pass  # Read-only file system on Vercel
 
                 # Generate filename with date + RFID + a short random suffix.
                 # Without the suffix, two requests filed on the same day by the
@@ -4475,7 +4449,10 @@ FACE_ATTENDANCE_COOLDOWN = int(os.environ.get("FACE_ATTENDANCE_COOLDOWN", "10"))
 
 
 def _face_list_profile_images():
-    os.makedirs(PROFILE_STORAGE, exist_ok=True)
+    try:
+        os.makedirs(PROFILE_STORAGE, exist_ok=True)
+    except OSError:
+        pass  # Read-only file system on Vercel — profiles stored in MongoDB
     allowed_exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
     return sorted(
         f for f in os.listdir(PROFILE_STORAGE)
@@ -4486,7 +4463,10 @@ def _face_list_profile_images():
 def _face_find_profile_image_for_rfid(rfid):
     if not rfid:
         return None
-    os.makedirs(PROFILE_STORAGE, exist_ok=True)
+    try:
+        os.makedirs(PROFILE_STORAGE, exist_ok=True)
+    except OSError:
+        pass  # Read-only file system on Vercel — profiles stored in MongoDB
     rfid_clean = str(rfid).strip().upper()
     allowed_exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
     for ext in allowed_exts:
@@ -4564,7 +4544,10 @@ def _face_log_scan(rfid, employee, confidence, status, scan_type="face_verificat
         "status": status,
         "scan_type": scan_type,
     }
-    os.makedirs(os.path.dirname(FACE_SCAN_LOG_FILE), exist_ok=True)
+    try:
+        os.makedirs(os.path.dirname(FACE_SCAN_LOG_FILE), exist_ok=True)
+    except OSError:
+        pass  # Read-only file system on Vercel — scan logs stored in MongoDB
     source_path = FACE_SCAN_LOG_FILE
     if not os.path.exists(source_path) and os.path.exists(LEGACY_FACE_SCAN_LOG_FILE):
         source_path = LEGACY_FACE_SCAN_LOG_FILE
@@ -5588,7 +5571,10 @@ def register_employee():
         image_file = request.files.get("image")
         image_path = ""
 
-        os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
+        try:
+            os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
+        except OSError:
+            pass  # Read-only file system on Vercel — users stored in MongoDB
 
         if os.path.exists(USER_DATA_FILE):
             with open(USER_DATA_FILE, "r", encoding="utf-8") as f:
@@ -5705,7 +5691,10 @@ def update_employee(rfid):
         rfid = rfid.strip().upper()
         data = request.form
 
-        os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
+        try:
+            os.makedirs(os.path.dirname(USER_DATA_FILE), exist_ok=True)
+        except OSError:
+            pass  # Read-only file system on Vercel — users stored in MongoDB
 
         if not os.path.exists(USER_DATA_FILE):
             return jsonify({
