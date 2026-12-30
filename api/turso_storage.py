@@ -78,8 +78,14 @@ class _SyncHttpClient:
         return self._client
 
     def execute(self, stmt, args=None):
-        client = self._get_client()  # initializes self._loop and self._client
-        return self._loop.run_until_complete(client.execute(stmt, args or []))
+        client = self._get_client()  # initializes self._client
+        # Create a fresh event loop for each call to avoid
+        # "This event loop is already running" under Flask/async contexts.
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(client.execute(stmt, args or []))
+        finally:
+            loop.close()
 
     def close(self):
         if self._client is not None and self._loop is not None:

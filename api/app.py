@@ -16,7 +16,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
-from flask import Flask, jsonify, request, session, send_from_directory, send_file, make_response
+from flask import Flask, jsonify, request, session, send_from_directory, send_file, make_response, redirect
 from flask_cors import CORS
 from dotenv import load_dotenv
 from werkzeug.utils import secure_filename
@@ -1572,7 +1572,7 @@ def get_dashboard_statistics():
 # Prepare recent scans and user records for the dashboard UI.
 def get_dashboard_data():
     recent_scans = []
-    face_scan_keys = _get_face_scan_keys()
+    face_scan_keys = set()
     for event in load_scan_feed().get("scans", []):
         if not isinstance(event, dict):
             continue
@@ -4399,7 +4399,7 @@ def add_cors_headers(response):
 
 @app.route('/')
 def serve_index():
-    return send_file('login.html')
+    return redirect('https://tapin-ispsctagudin.vercel.app', code=302)
 
 @app.route('/login.html')
 def serve_login():
