@@ -36,3 +36,6 @@ database/*
 !database/attendance.json
 storage/*
 storage/
+
+# JSON export (PythonAnywhere downloads - not for commit)
+json_export/
