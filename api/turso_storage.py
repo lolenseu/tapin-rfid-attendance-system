@@ -33,13 +33,14 @@ Environment variables (never hardcode):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 try:
-    from libsql_client import create_client_sync
+    from libsql_client.http import HttpClient
     LIBSQL_AVAILABLE = True
 except ImportError:  # pragma: no cover
     LIBSQL_AVAILABLE = False
@@ -55,8 +56,44 @@ TURSO_AUTH_TOKEN = os.getenv("TURSO_AUTH_TOKEN")
 _client = None
 
 
+class _SyncHttpClient:
+    """Sync wrapper around async HttpClient so existing code keeps using
+    client.execute(stmt, args) synchronously while connecting over HTTPS
+    instead of WebSocket (libsql:///wss:// is rejected with 400 from local
+    networks on some Turso instances)."""
+    def __init__(self, url: str, auth_token: Optional[str]):
+        self._url = url.replace("libsql://", "https://")
+        self._auth_token = auth_token
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._client: Optional[HttpClient] = None
+
+    def _get_client(self) -> HttpClient:
+        if self._client is None:
+            self._loop = asyncio.new_event_loop()
+
+            async def _create() -> HttpClient:
+                return HttpClient(url=self._url, auth_token=self._auth_token)
+
+            self._client = self._loop.run_until_complete(_create())
+        return self._client
+
+    def execute(self, stmt, args=None):
+        client = self._get_client()  # initializes self._loop and self._client
+        return self._loop.run_until_complete(client.execute(stmt, args or []))
+
+    def close(self):
+        if self._client is not None and self._loop is not None:
+            self._loop.run_until_complete(self._client.close())
+            self._client = None
+
+
 def get_client():
-    """Return a Turso/libsql sync client (lazy, reused across invocations)."""
+    """Return a Turso/libsql sync client (lazy, reused across invocations).
+
+    Uses HttpClient over HTTPS instead of create_client_sync over WebSocket
+    because libsql:// (wss://) connections fail with HTTP 400 from local
+    networks on some Turso instances.
+    """
     global _client
     if _client is None:
         if not LIBSQL_AVAILABLE:
@@ -68,7 +105,7 @@ def get_client():
                 "TURSO_DATABASE_URL environment variable is not set. "
                 "Set it in your Vercel project settings (or .env locally)."
             )
-        _client = create_client_sync(
+        _client = _SyncHttpClient(
             url=TURSO_DATABASE_URL,
             auth_token=TURSO_AUTH_TOKEN,
         )
@@ -84,6 +121,8 @@ def get_db():
 def close_db():
     """Close the client (mostly for tests / cleanup)."""
     global _client
+    if _client is not None:
+        _client.close()
     _client = None
 
 

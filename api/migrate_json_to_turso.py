@@ -24,9 +24,21 @@ import os
 import sys
 import uuid
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, Dict, List
 
+from dotenv import load_dotenv
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# Load local config.env (gitignored — safe for local credentials)
+_CONFIG_ENV_PATH = Path(__file__).resolve().with_name("config.env")
+load_dotenv(dotenv_path=_CONFIG_ENV_PATH, override=False)
+
+# Also load .env.development.local if pulled from Vercel via `vercel env pull`
+_ENV_DEV_LOCAL = Path(__file__).resolve().with_name(".env.development.local")
+if _ENV_DEV_LOCAL.exists():
+    load_dotenv(dotenv_path=_ENV_DEV_LOCAL, override=True)
 
 from turso_storage import get_client, _init_tables, _now_iso  # noqa: E402
 
