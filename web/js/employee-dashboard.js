@@ -1230,7 +1230,10 @@ async function loadMyWorkStatusAttachmentPreview(attachmentPath, containerId) {
   } else if (textExts.includes(ext)) {
     // Text preview
     try {
-      const res = await fetch(inlineUrl);
+      const res = await fetch(inlineUrl, {
+        credentials: 'include',
+        cache: 'no-store'
+      });
       const text = await res.text();
       container.innerHTML = `
         <pre style="background:#1e1e1e;color:#d4d4d4;padding:16px;border-radius:8px;font-family:monospace;font-size:12px;white-space:pre-wrap;max-height:400px;overflow:auto;">${escapeHtml(text)}</pre>

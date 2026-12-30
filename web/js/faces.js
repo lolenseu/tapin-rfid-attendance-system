@@ -285,7 +285,10 @@ async function boot() {
 // reserved for actual scan feedback (recording, cooldown, errors).
 async function loadServerConfig() {
   try {
-    const res = await fetch(`${API_BASE}/status`);
+    const res = await fetch(`${API_BASE}/status`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
     if (!res.ok) return;
     const data = await res.json();
     if (typeof data.min_confidence === "number") {
@@ -312,7 +315,10 @@ async function loadServerConfig() {
 async function loadTemplates() {
   console.log("[faces.js] loadTemplates: fetching", `${API_BASE}/employees`);
   try {
-    const res = await fetch(`${API_BASE}/employees`);
+    const res = await fetch(`${API_BASE}/employees`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
     console.log("[faces.js] /employees HTTP status:", res.status);
 
     if (!res.ok) {
@@ -398,7 +404,10 @@ async function loadTemplates() {
 async function loadAttendance() {
   console.log("[faces.js] loadAttendance: fetching", `${API_BASE}/recent-attendance`);
   try {
-    const res = await fetch(`${API_BASE}/recent-attendance`);
+    const res = await fetch(`${API_BASE}/recent-attendance`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
     console.log("[faces.js] /recent-attendance HTTP status:", res.status);
 
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -427,7 +436,10 @@ async function loadAttendance() {
 async function loadStats() {
   console.log("[faces.js] loadStats: fetching", `${API_BASE}/dashboard-stats`);
   try {
-    const res = await fetch(`${API_BASE}/dashboard-stats`);
+    const res = await fetch(`${API_BASE}/dashboard-stats`, {
+      credentials: 'include',
+      cache: 'no-store'
+    });
     console.log("[faces.js] /dashboard-stats HTTP status:", res.status);
 
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -657,7 +669,10 @@ function setupProfileCountWatcher() {
       console.log("[faces.js] Checking for new profiles...");
 
       // Fetch current template count from the API
-      const res = await fetch(`${API_BASE}/employees`);
+      const res = await fetch(`${API_BASE}/employees`, {
+        credentials: 'include',
+        cache: 'no-store'
+      });
       if (!res.ok) {
         console.warn("[faces.js] Failed to fetch employee templates for watcher:", res.status);
         return;
@@ -755,6 +770,7 @@ async function recordAttendance(match) {
     const res = await fetch(`${API_BASE}/record`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: 'include',
       body: JSON.stringify({
         uid: uid,
         rfid: rfid,
@@ -1255,7 +1271,10 @@ let lastRfidSeen = null;                         // dedupe: only pop on NEW taps
 // Fetch the latest RFID tap and render the modal if it's new.
 async function pollLatestRfid() {
   try {
-    const res = await fetch(RFID_API_URL, { headers: { Accept: 'application/json' } });
+    const res = await fetch(RFID_API_URL, {
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    });
     if (!res.ok) return;
     const data = await res.json();
     if (data.status !== 'success') return;

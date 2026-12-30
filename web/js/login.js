@@ -428,6 +428,7 @@ async function checkAlreadyLoggedIn() {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}`
             },
+            credentials: 'include',
             cache: 'no-store'
         });
         if (response.ok) {
@@ -573,6 +574,7 @@ if (forgotPasswordEmailForm) {
             const response = await fetch(`${apiBaseUrl}/api/forgot-password/send-code`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify({ email })
             });
 
@@ -668,6 +670,7 @@ if (forgotPasswordCodeForm) {
             const response = await fetch(`${apiBaseUrl}/api/forgot-password/verify-code`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify({ email, code })
             });
 
@@ -738,6 +741,7 @@ if (forgotPasswordResetForm) {
             const response = await fetch(`${apiBaseUrl}/api/forgot-password/verify-code`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify({
                     email: document.getElementById('forgotPasswordEmail').value.trim(),
                     code: document.getElementById('forgotPasswordCode').value.trim(),
@@ -792,6 +796,7 @@ if (resendCodeButton) {
             const response = await fetch(`${apiBaseUrl}/api/forgot-password/send-code`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify({ email })
             });
 

@@ -418,7 +418,10 @@ function renderUnknownEmployee(rfid, scannedAtTime) {
 async function fetchData() {
     try {
         const response = await fetch(API_URL, {
-            headers: { 'Accept': 'application/json' }
+            method: 'GET',
+            headers: { 'Accept': 'application/json' },
+            credentials: 'include',
+            cache: 'no-store'
         });
 
         if (!response.ok) {

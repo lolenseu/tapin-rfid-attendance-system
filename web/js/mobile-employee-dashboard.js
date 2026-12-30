@@ -1204,7 +1204,10 @@ function viewAttachment(filePath) {
   }
   // For text files
   else if (['txt', 'log', 'md', 'csv', 'json', 'xml', 'html', 'htm'].includes(fileExtension)) {
-    fetch(fullUrl)
+    fetch(fullUrl, {
+      credentials: 'include',
+      cache: 'no-store'
+    })
       .then(response => {
         if (!response.ok) throw new Error('Failed to fetch file');
         return response.text();
